@@ -1,0 +1,186 @@
+.hero-viewport {
+  width: 100vw;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  background-color: #F7F4ED;
+  overflow: hidden;
+}
+
+.hero-nav-spacer {
+  height: clamp(54px, 7vh, 70px);
+  width: 100%;
+  flex-shrink: 0;
+}
+
+.hero-stage-container {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  padding-bottom: clamp(24px, 4vh, 40px);
+  overflow: visible;
+}
+
+/* Container-Query Stage: all child cqw values lock to this box */
+.composition-box {
+  container-type: inline-size;
+  container-name: hero;
+  position: relative;
+  width: min(92vw, 1100px);
+  height: min(74vh, 560px);
+  aspect-ratio: 16 / 10;
+  margin: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
+
+.hero-warm-glow {
+  position: absolute;
+  top: 48%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: clamp(280px, 48cqw, 540px);
+  height: clamp(280px, 48cqw, 540px);
+  background: radial-gradient(circle, rgba(250, 180, 23, 0.35) 0%, rgba(250, 180, 23, 0.14) 42%, rgba(250, 180, 23, 0) 70%);
+  border-radius: 50%;
+  filter: blur(48px);
+  z-index: 1;
+  pointer-events: none;
+}
+
+.text-top-left {
+  position: absolute;
+  top: 2%;
+  left: 2%;
+  font-family: 'Roboto Slab', serif;
+  font-size: clamp(80px, 22cqw, 220px);
+  font-weight: 700;
+  line-height: 0.76;
+  letter-spacing: -0.02em;
+  color: #FAB417;
+  user-select: none;
+  z-index: 1;
+  white-space: nowrap;
+}
+
+.photo-foreground-cutout {
+  position: absolute;
+  bottom: 0%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  height: 94%;
+  width: auto;
+  max-width: 90%;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+.artistic-cutout-img {
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+  display: block;
+  object-fit: contain;
+  filter: drop-shadow(0 15px 30px rgba(0, 0, 0, 0.12));
+  transition: transform 0.3s ease;
+  pointer-events: auto;
+}
+
+.photo-foreground-cutout:hover .artistic-cutout-img {
+  transform: scale(1.02);
+}
+
+.text-bottom-right {
+  position: absolute;
+  bottom: 0%;
+  right: 2%;
+  display: flex;
+  align-items: center;
+  gap: clamp(14px, 2.5cqw, 32px);
+  z-index: 4;
+  white-space: nowrap;
+}
+
+.click-text {
+  font-family: 'Roboto Slab', serif;
+  font-size: clamp(80px, 22cqw, 220px);
+  font-weight: 700;
+  line-height: 0.76;
+  letter-spacing: -0.02em;
+  color: #35A248;
+  user-select: none;
+}
+
+.prop-icon-wrapper {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 5;
+}
+
+.prop-icon-img {
+  width: clamp(90px, 22cqw, 255px);
+  height: auto;
+  filter: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.12));
+  transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.prop-icon-wrapper:hover .prop-icon-img {
+  transform: scale(1.05) rotate(-2deg);
+}
+
+.hero-cta-inline {
+  margin-top: clamp(16px, 2.5vh, 32px);
+  display: flex;
+  justify-content: center;
+  z-index: 20;
+  flex-shrink: 0;
+}
+
+/* Portrait Tablet & Mobile: Aspect-Ratio Switching */
+@media (max-aspect-ratio: 1/1) {
+  .hero-viewport {
+    overflow: visible;
+  }
+  .composition-box {
+    width: min(92vw, calc(66vh * 0.85));
+    max-width: 480px;
+    height: auto;
+    aspect-ratio: 1 / 1.18;
+    margin: auto;
+    overflow: visible;
+  }
+  .text-top-left {
+    top: 2%;
+    left: 0%;
+    font-size: clamp(60px, 24cqw, 130px);
+  }
+  .click-text {
+    font-size: clamp(60px, 24cqw, 130px);
+  }
+  .photo-foreground-cutout {
+    height: 98%;
+    width: 100%;
+    max-width: 100%;
+    bottom: 0%;
+  }
+  .prop-icon-img {
+    width: clamp(65px, 20cqw, 130px);
+  }
+  .text-bottom-right {
+    bottom: 0%;
+    right: 0%;
+    gap: clamp(8px, 2.5cqw, 18px);
+  }
+}

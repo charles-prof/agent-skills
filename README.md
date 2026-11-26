@@ -20,6 +20,8 @@ Or grab individual skills:
 ```bash
 npx skills add charles-prof/agent-skills --skill ai-pair-programming        # multi-persona pair programming & alignment gates
 npx skills add charles-prof/agent-skills --skill production-seo-performance  # staging-safe schema graph & zero-FOUC web vitals
+npx skills add charles-prof/agent-skills --skill local-dialect-copy          # location/dialect-researched human copy & slop linter
+npx skills add charles-prof/agent-skills --skill responsive-layered-hero     # 3D z-index hero with cqw & aspect-ratio switching
 npx skills add charles-prof/agent-skills --skill google-reviews-verification # authentic reviews & verification gate
 npx skills add charles-prof/agent-skills --skill wordpress-core-fse         # 8pt decoupled FSE & Block API v3
 npx skills add charles-prof/agent-skills --skill video-logo-removal          # frame-accurate video inpainting
@@ -84,6 +86,8 @@ npx skills add charles-prof/agent-skills -a cursor
 | :--- | :--- | :--- | :--- | :--- |
 | **Engineering / AI** | `ai-pair-programming` | [`engineering/collaboration/ai-pair-programming/`](./engineering/collaboration/ai-pair-programming/) | [`skills/ai-pair-programming/`](./skills/ai-pair-programming/) | Architectural runbook and operational framework for high-fidelity AI pair-programming: dynamic 7-persona team orchestration, project topology detection, interactive alignment gates (`/plan`, `/grill-me`), regression defense, and pre-flight verification. |
 | **Engineering / Performance** | `production-seo-performance` | [`engineering/performance/production-seo-performance/`](./engineering/performance/production-seo-performance/) | [`skills/production-seo-performance/`](./skills/production-seo-performance/) | Production runbook for Zero-FOUC web applications: staging-guarded Schema.org Knowledge Graphs, 100% self-hosted local .woff2 font pipelines, layout shift (CLS) prevention, and automated pre-release SEO & Core Web Vitals audit gates. |
+| **Content / SEO** | `local-dialect-copy` | [`content/seo/local-dialect-copy/`](./content/seo/local-dialect-copy/) | [`skills/local-dialect-copy/`](./skills/local-dialect-copy/) | Location, region, and common dialect copywriting workflow with a mandatory client copy approval gate before editing templates and an automated anti-jargon/anti-LLM-slop linter. |
+| **Design / CSS** | `responsive-layered-hero` | [`design/css/responsive-layered-hero/`](./design/css/responsive-layered-hero/) | [`skills/responsive-layered-hero/`](./skills/responsive-layered-hero/) | Responsive 3D z-index interlocked hero composition pattern using container queries (`cqw`), `max-aspect-ratio: 1/1` switching, `100dvh` containment, and `pointer-events` isolation. |
 | **Research / Reviews** | `google-reviews-verification` | [`research/reviews/google-reviews-verification/`](./research/reviews/google-reviews-verification/) | [`skills/google-reviews-verification/`](./skills/google-reviews-verification/) | Scrape, authenticate, and cross-verify real Google Reviews with a mandatory human-in-the-loop confirmation gate, Zero AI avatar policy, and schema generator. |
 | **CMS / WordPress** | `wordpress-core-fse` | [`cms/wordpress/core-fse/`](./cms/wordpress/core-fse/) | [`skills/wordpress-core-fse/`](./skills/wordpress-core-fse/) | Architectural procedure for engineering decoupled WordPress Full Site Editing (FSE) block themes (8pt grid, Block API v3, SMACSS). |
 | **Workflow / Video** | `video-logo-removal` | [`workflow/video-editing/removals/`](./workflow/video-editing/removals/) | [`skills/video-logo-removal/`](./skills/video-logo-removal/) | Spatial inpainting (`delogo`) & matting (`drawbox`) for frame-accurate graphic removal without cutting footage or desyncing audio. |
@@ -107,6 +111,8 @@ agent-skills/
 ├── skills/                                # Flat directory for npx skills CLI
 │   ├── ai-pair-programming/
 │   ├── production-seo-performance/
+│   ├── local-dialect-copy/
+│   ├── responsive-layered-hero/
 │   ├── google-reviews-verification/
 │   ├── wordpress-core-fse/
 │   └── video-logo-removal/
@@ -114,6 +120,8 @@ agent-skills/
     ├── engineering/
     │   ├── collaboration/ai-pair-programming/
     │   └── performance/production-seo-performance/
+    ├── content/seo/local-dialect-copy/
+    ├── design/css/responsive-layered-hero/
     ├── cms/wordpress/core-fse/
     ├── research/reviews/google-reviews-verification/
     └── workflow/video-editing/removals/

@@ -1,0 +1,58 @@
+<section class="hero-viewport" id="hero">
+  <!-- Fixed-nav spacer if header is position: fixed -->
+  <div class="hero-nav-spacer" aria-hidden="true"></div>
+
+  <div class="hero-stage-container">
+    <div class="composition-box">
+      <!-- Layer 1: Ambient radial glow -->
+      <div class="hero-warm-glow" aria-hidden="true"></div>
+
+      <!-- Layer 1: Behind-subject display word -->
+      <div class="text-top-left">We</div>
+
+      <!-- Layer 2: Transparent foreground subject cutout -->
+      <div class="photo-foreground-cutout">
+        <picture>
+          <source srcset="assets/images/subject-cutout.webp" type="image/webp">
+          <img
+            src="assets/images/subject-cutout.png"
+            alt="Studio Portrait Subject"
+            class="artistic-cutout-img"
+            width="800"
+            height="900"
+            loading="eager"
+            fetchpriority="high"
+            decoding="async"
+          >
+        </picture>
+      </div>
+
+      <!-- Layer 4 & 5: Foreground display word + optical-scaled prop -->
+      <div class="text-bottom-right">
+        <span class="click-text">Click</span>
+        <div class="prop-icon-wrapper">
+          <picture>
+            <source srcset="assets/images/camera-prop.webp" type="image/webp">
+            <img
+              src="assets/images/camera-prop.png"
+              alt="Rangefinder Camera"
+              class="prop-icon-img"
+              width="255"
+              height="180"
+              loading="eager"
+              decoding="async"
+            >
+          </picture>
+        </div>
+      </div>
+    </div>
+
+    <!-- Inline CTA kept inside flex flow so it never collides or clips -->
+    <div class="hero-cta-inline">
+      <a href="#services" class="cta-pill-group">
+        <span class="cta-main-btn">Let's make something.</span>
+        <span class="cta-arrow-btn" aria-hidden="true">↓</span>
+      </a>
+    </div>
+  </div>
+</section>
