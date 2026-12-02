@@ -24,6 +24,7 @@ npx skills add charles-prof/agent-skills --skill local-dialect-copy          # l
 npx skills add charles-prof/agent-skills --skill responsive-layered-hero     # 3D z-index hero with cqw & aspect-ratio switching
 npx skills add charles-prof/agent-skills --skill google-reviews-verification # authentic reviews & verification gate
 npx skills add charles-prof/agent-skills --skill wordpress-core-fse         # 8pt decoupled FSE & Block API v3
+npx skills add charles-prof/agent-skills --skill production-gate-zero       # Gate 0 backups, DB integrity & local stress tests
 npx skills add charles-prof/agent-skills --skill video-logo-removal          # frame-accurate video inpainting
 ```
 
@@ -90,6 +91,7 @@ npx skills add charles-prof/agent-skills -a cursor
 | **Design / CSS** | `responsive-layered-hero` | [`design/css/responsive-layered-hero/`](./design/css/responsive-layered-hero/) | [`skills/responsive-layered-hero/`](./skills/responsive-layered-hero/) | Responsive 3D z-index interlocked hero composition pattern using container queries (`cqw`), `max-aspect-ratio: 1/1` switching, `100dvh` containment, and `pointer-events` isolation. |
 | **Research / Reviews** | `google-reviews-verification` | [`research/reviews/google-reviews-verification/`](./research/reviews/google-reviews-verification/) | [`skills/google-reviews-verification/`](./skills/google-reviews-verification/) | Scrape, authenticate, and cross-verify real Google Reviews with a mandatory human-in-the-loop confirmation gate, Zero AI avatar policy, and schema generator. |
 | **CMS / WordPress** | `wordpress-core-fse` | [`cms/wordpress/core-fse/`](./cms/wordpress/core-fse/) | [`skills/wordpress-core-fse/`](./skills/wordpress-core-fse/) | Architectural procedure for engineering decoupled WordPress Full Site Editing (FSE) block themes (8pt grid, Block API v3, SMACSS). |
+| **Engineering / Reliability** | `production-gate-zero` | [`engineering/reliability/production-gate-zero/`](./engineering/reliability/production-gate-zero/) | [`skills/production-gate-zero/`](./skills/production-gate-zero/) | Gate 0 reliability runbook enforcing Backup-Before-Mutation, automated DB integrity audits (orphan FKs, indexes, ledger checksums), local-only concurrent stress testing, and financial idempotency. |
 | **Workflow / Video** | `video-logo-removal` | [`workflow/video-editing/removals/`](./workflow/video-editing/removals/) | [`skills/video-logo-removal/`](./skills/video-logo-removal/) | Spatial inpainting (`delogo`) & matting (`drawbox`) for frame-accurate graphic removal without cutting footage or desyncing audio. |
 
 ---
@@ -115,11 +117,13 @@ agent-skills/
 │   ├── responsive-layered-hero/
 │   ├── google-reviews-verification/
 │   ├── wordpress-core-fse/
+│   ├── production-gate-zero/
 │   └── video-logo-removal/
 └── (Domain Categories — Source of Truth)
     ├── engineering/
     │   ├── collaboration/ai-pair-programming/
-    │   └── performance/production-seo-performance/
+    │   ├── performance/production-seo-performance/
+    │   └── reliability/production-gate-zero/
     ├── content/seo/local-dialect-copy/
     ├── design/css/responsive-layered-hero/
     ├── cms/wordpress/core-fse/
