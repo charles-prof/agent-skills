@@ -26,6 +26,7 @@ npx skills add charles-prof/agent-skills --skill google-reviews-verification # a
 npx skills add charles-prof/agent-skills --skill wordpress-core-fse         # 8pt decoupled FSE & Block API v3
 npx skills add charles-prof/agent-skills --skill production-gate-zero       # Gate 0 backups, DB integrity & local stress tests
 npx skills add charles-prof/agent-skills --skill video-logo-removal          # frame-accurate video inpainting
+npx skills add charles-prof/agent-skills --skill conversation-lookup-digest  # HITL weekly/monthly conversation.md & git overview
 ```
 
 ---
@@ -93,6 +94,7 @@ npx skills add charles-prof/agent-skills -a cursor
 | **CMS / WordPress** | `wordpress-core-fse` | [`cms/wordpress/core-fse/`](./cms/wordpress/core-fse/) | [`skills/wordpress-core-fse/`](./skills/wordpress-core-fse/) | Architectural procedure for engineering decoupled WordPress Full Site Editing (FSE) block themes (8pt grid, Block API v3, SMACSS). |
 | **Engineering / Reliability** | `production-gate-zero` | [`engineering/reliability/production-gate-zero/`](./engineering/reliability/production-gate-zero/) | [`skills/production-gate-zero/`](./skills/production-gate-zero/) | Gate 0 reliability runbook enforcing Backup-Before-Mutation, automated DB integrity audits (orphan FKs, indexes, ledger checksums), local-only concurrent stress testing, and financial idempotency. |
 | **Workflow / Video** | `video-logo-removal` | [`workflow/video-editing/removals/`](./workflow/video-editing/removals/) | [`skills/video-logo-removal/`](./skills/video-logo-removal/) | Spatial inpainting (`delogo`) & matting (`drawbox`) for frame-accurate graphic removal without cutting footage or desyncing audio. |
+| **Engineering / Productivity** | `conversation-lookup-digest` | [`engineering/productivity/conversation-lookup-digest/`](./engineering/productivity/conversation-lookup-digest/) | [`skills/conversation-lookup-digest/`](./skills/conversation-lookup-digest/) | Gitignored weekly/monthly `conversation.md` lookup archive & project/git overview generator with project-only scoping and a mandatory HITL curation gate. |
 
 ---
 
@@ -118,7 +120,8 @@ agent-skills/
 │   ├── google-reviews-verification/
 │   ├── wordpress-core-fse/
 │   ├── production-gate-zero/
-│   └── video-logo-removal/
+│   ├── video-logo-removal/
+│   └── conversation-lookup-digest/
 └── (Domain Categories — Source of Truth)
     ├── engineering/
     │   ├── collaboration/ai-pair-programming/
