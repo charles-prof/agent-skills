@@ -130,32 +130,86 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "id": milestone_id, "status": new_status, "rebuilt": rebuilt})
             return
 
+        if path == "/api/milestone/add":
+            project_slug = str(payload.get("project_slug", "")).strip()
+            title = str(payload.get("title", "")).strip()
+            due_date = str(payload.get("due_date", "")).strip()
+            matched_benefit = str(payload.get("matched_benefit", "")).strip()
+            if not project_slug or not title:
+                self._send_json(
+                    {"ok": False, "error": "Provide 'project_slug' and milestone 'title'."},
+                    status=400,
+                )
+                return
+
+            with connect_projects_db(PROJECTS_DB_PATH) as conn:
+                exists = conn.execute(
+                    "SELECT 1 FROM projects WHERE slug = ?",
+                    (project_slug,),
+                ).fetchone()
+                if not exists:
+                    self._send_json({"ok": False, "error": "Project not found"}, status=404)
+                    return
+                cur = conn.execute(
+                    """
+                    INSERT INTO project_milestones (project_slug, title, due_date, matched_benefit, status)
+                    VALUES (?, ?, ?, ?, 'planned')
+                    """,
+                    (project_slug, title, due_date, matched_benefit),
+                )
+                milestone_id = cur.lastrowid
+
+            rebuilt = rebuild_static_dashboard()
+            self._send_json(
+                {
+                    "ok": True,
+                    "id": milestone_id,
+                    "project_slug": project_slug,
+                    "title": title,
+                    "rebuilt": rebuilt,
+                }
+            )
+            return
+
         if path == "/api/project/update":
             slug = str(payload.get("slug", "")).strip()
             if not slug:
                 self._send_json({"ok": False, "error": "Missing project 'slug'."}, status=400)
                 return
 
-            timeline_target = str(payload.get("timeline_target", "")).strip()
+            allowed_fields = (
+                "timeline_target",
+                "purpose",
+                "career_reward",
+                "social_reward",
+                "personal_motivation",
+            )
+            updates = []
+            values = []
+            for field in allowed_fields:
+                if field in payload:
+                    updates.append(f"{field} = ?")
+                    values.append(str(payload[field]).strip())
+
+            if not updates:
+                self._send_json({"ok": False, "error": "No editable fields provided."}, status=400)
+                return
+
             now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            updates.append("updated_at = ?")
+            values.extend([now_iso, slug])
+
             with connect_projects_db(PROJECTS_DB_PATH) as conn:
                 cur = conn.execute(
-                    "UPDATE projects SET timeline_target = ?, updated_at = ? WHERE slug = ?",
-                    (timeline_target, now_iso, slug),
+                    f"UPDATE projects SET {', '.join(updates)} WHERE slug = ?",
+                    tuple(values),
                 )
                 if cur.rowcount == 0:
                     self._send_json({"ok": False, "error": "Project not found"}, status=404)
                     return
 
             rebuilt = rebuild_static_dashboard()
-            self._send_json(
-                {
-                    "ok": True,
-                    "slug": slug,
-                    "timeline_target": timeline_target,
-                    "rebuilt": rebuilt,
-                }
-            )
+            self._send_json({"ok": True, "slug": slug, "rebuilt": rebuilt})
             return
 
         self._send_json({"ok": False, "error": "Unknown endpoint"}, status=404)
