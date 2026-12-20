@@ -179,12 +179,171 @@ def save_backend_profile(backend: str, background: str, eli5_confirmed: bool) ->
     return profile_path
 
 
+AGENT_TARGETS = {
+    "antigravity": Path.home() / ".gemini" / "config" / "agents" / "trustable-intelligent-partner",
+    "claude": Path.home() / ".claude" / "agents" / "trustable-intelligent-partner",
+    "codex": Path.home() / ".codex" / "agents" / "trustable-intelligent-partner",
+    "opencode": Path.home() / ".config" / "opencode" / "agents" / "trustable-intelligent-partner",
+}
+
+DEFAULT_TOOLS = ["read_file", "write_file", "edit_file", "run_command", "search_web"]
+
+
+def detect_agent_hosts() -> list[str]:
+    """Return agent target names whose base config directory exists."""
+    return [name for name, dest in AGENT_TARGETS.items() if dest.parent.parent.exists()]
+
+
+def interactive_tool_selector(options: list[str], preselected: set[str] | None = None) -> list[str]:
+    """Select tools with stdlib curses checkbox UI, falling back to numbered prompt."""
+    selected = set(preselected or options)
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        try:
+            import curses
+
+            def _ui(stdscr) -> list[str]:
+                curses.curs_set(0)
+                idx = 0
+                while True:
+                    stdscr.clear()
+                    stdscr.addstr(0, 0, "Select tools (Space=toggle, Enter=confirm, q=keep default):")
+                    for i, tool in enumerate(options):
+                        mark = "[x]" if tool in selected else "[ ]"
+                        prefix = "> " if i == idx else "  "
+                        stdscr.addstr(i + 2, 0, f"{prefix}{mark} {tool}")
+                    stdscr.refresh()
+                    key = stdscr.getch()
+                    if key in (curses.KEY_UP, ord("k")):
+                        idx = (idx - 1) % len(options)
+                    elif key in (curses.KEY_DOWN, ord("j")):
+                        idx = (idx + 1) % len(options)
+                    elif key == ord(" "):
+                        t = options[idx]
+                        if t in selected:
+                            selected.remove(t)
+                        else:
+                            selected.add(t)
+                    elif key in (10, 13, curses.KEY_ENTER):
+                        return [t for t in options if t in selected] or list(options)
+                    elif key in (ord("q"), 27):
+                        return list(options)
+
+            return curses.wrapper(_ui)
+        except Exception:
+            pass
+
+    print("Available tools:")
+    for i, tool in enumerate(options, 1):
+        print(f"  {i}. {tool}")
+    raw = input("Enter numbers to enable (comma-separated, blank=all): ").strip()
+    if not raw:
+        return list(options)
+    picked: list[str] = []
+    for part in raw.split(","):
+        part = part.strip()
+        if part.isdigit():
+            pos = int(part) - 1
+            if 0 <= pos < len(options):
+                picked.append(options[pos])
+    return picked or list(options)
+
+
+def _write_agent_policy(tools: list[str]) -> None:
+    """Persist selected tools to governed_brain.py's agent_policies table."""
+    from governed_brain import _log_audit, init_governance
+
+    db_path = init_governance()
+    with connect_sqlite(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO agent_policies (agent_id, allowed_scopes, allowed_share_tiers, allowed_skills, enabled, updated_at)
+            VALUES (?, ?, ?, ?, 1, ?)
+            ON CONFLICT(agent_id) DO UPDATE SET
+                allowed_scopes = excluded.allowed_scopes,
+                allowed_share_tiers = excluded.allowed_share_tiers,
+                allowed_skills = excluded.allowed_skills,
+                enabled = 1,
+                updated_at = excluded.updated_at
+            """,
+            (
+                "trustable-intelligent-partner",
+                json.dumps(["*"]),
+                json.dumps(["private", "mentor-safe"]),
+                json.dumps(["*"]),
+                datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+            ),
+        )
+        _log_audit(
+            conn,
+            agent_id="trustable-intelligent-partner",
+            action="policy_set",
+            scope="*",
+            decision="allow",
+            reason=f"init_partner installed agent with tools={tools}",
+        )
+
+
+def install_custom_agent(
+    tools_csv: str,
+    agent_target: str = "antigravity",
+    agent_dir_override: str | None = None,
+) -> list[Path]:
+    """Install the Trustable Intelligent Partner custom agent.md with selected tools."""
+    tools = [t.strip() for t in tools_csv.split(",") if t.strip()] or list(DEFAULT_TOOLS)
+    tools_yaml = "\n".join(f"  - {t}" for t in tools)
+    src = Path(__file__).resolve().parent.parent / "agents" / "trustable-intelligent-partner.md"
+    body = src.read_text(encoding="utf-8") if src.exists() else "# Trustable Intelligent Partner Agent\n"
+    if body.startswith("---"):
+        parts = body.split("---", 2)
+        if len(parts) == 3:
+            body = parts[2].lstrip("\n")
+    content = (
+        "---\n"
+        "name: trustable-intelligent-partner\n"
+        'description: "Human-centered AI Partner agent combining Duty, Dale Carnegie motivation alignment, fail-closed governed brain (source-linked facts + audit log), temporal triplet graph (deadline slippage & competing rewards), and ~150x token-saving /compact memory loops."\n'
+        f"tools:\n{tools_yaml}\n"
+        "---\n\n"
+        f"{body}"
+    )
+
+    if agent_dir_override:
+        destinations = [Path(agent_dir_override).expanduser()]
+    elif agent_target == "all":
+        detected = detect_agent_hosts()
+        destinations = [AGENT_TARGETS[name] for name in (detected or ["antigravity"])]
+    else:
+        destinations = [AGENT_TARGETS[agent_target]]
+
+    written: list[Path] = []
+    for base in destinations:
+        base.mkdir(parents=True, exist_ok=True)
+        out = base / "agent.md"
+        out.write_text(content, encoding="utf-8")
+        written.append(out)
+    _write_agent_policy(tools)
+    return written
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Initialize Trustable Intelligent Partner memory")
     parser.add_argument("--project-dir", default=None, help="Project directory (defaults to cwd)")
     parser.add_argument("--backend", choices=BACKENDS, default="sqlite", help="Memory backend preference")
     parser.add_argument("--background", default="software-engineer", help="User context (e.g. student, indie-dev, team-lead)")
     parser.add_argument("--eli5-confirmed", action="store_true", help="Mark ELI5 onboarding as understood")
+    parser.add_argument("--install-agent", action="store_true", help="Install global custom agent.md for /agents")
+    parser.add_argument(
+        "--agent-target",
+        choices=("all", "antigravity", "claude", "codex", "opencode"),
+        default="antigravity",
+        help="Target agent host(s) for agent.md installation",
+    )
+    parser.add_argument("--interactive-tools", action="store_true", help="Open curses/numbered tool selector TUI")
+    parser.add_argument(
+        "--tools",
+        default=",".join(DEFAULT_TOOLS),
+        help="Comma-separated tools to enable on the custom agent",
+    )
+    parser.add_argument("--agent-dir", default=None, help="Override destination directory for agent.md")
     args = parser.parse_args()
 
     project_root = get_project_root(args.project_dir)
@@ -196,6 +355,15 @@ def main() -> int:
     print(f"Local memory DB ready: {local_db}")
     print(f"Global partner DB ready: {global_db}")
     print(f"Backend profile saved: {profile} (backend={args.backend}, eli5_confirmed={args.eli5_confirmed})")
+    print(f"Detected agent hosts: {', '.join(detect_agent_hosts()) or 'none'}")
+    if args.install_agent:
+        tools_csv = args.tools
+        if args.interactive_tools:
+            picked = interactive_tool_selector(DEFAULT_TOOLS, {t.strip() for t in tools_csv.split(",") if t.strip()})
+            tools_csv = ",".join(picked)
+        installed = install_custom_agent(tools_csv, args.agent_target, args.agent_dir)
+        for p in installed:
+            print(f"Custom agent installed: {p} (tools={tools_csv})")
     print("\nDependency Check:")
     for name, info in deps.items():
         status = "OK" if info["found"] else f"MISSING -> run: {info['install_cmd']}"

@@ -66,3 +66,13 @@ Save key decisions, scars, or wins with `remember.py`, tell the user **one concr
 python3 scripts/projects.py list
 python3 scripts/projects.py mentor-brief --slug "<slug>"
 ```
+
+## Strict Routing & v2 Governed Agent
+
+When `/trustable-intelligent-partner` is invoked:
+1. Delegate strictly to the `trustable-intelligent-partner` custom agent (or follow its exact rules when operating as the active agent).
+2. Ensure its default fail-closed `agent_policies` allowlist exists in `~/.agents/partner/registry.db`:
+   ```bash
+   python3 scripts/governed_brain.py policy-set --agent-id trustable-intelligent-partner --scopes "*" --share-tiers "private,mentor-safe" --skills "*"
+   ```
+3. Use `scripts/temporal_graph.py analyze` before committing to new deadlines, and `scripts/dream_cycle.py synthesize` (dry-run by default) off the request path for conservative memory consolidation.
