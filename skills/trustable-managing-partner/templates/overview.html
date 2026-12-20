@@ -62,14 +62,14 @@
     </div>
   </div>
 
-  <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+  <div class="flex md:grid md:grid-cols-2 xl:grid-cols-4 gap-3 overflow-x-auto md:overflow-x-visible snap-x snap-mandatory md:snap-none pb-2 md:pb-0 -mx-4 px-4 md:mx-0 md:px-0">
     {% for col in kanban_columns %}
-    <div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 min-h-[150px]">
-      <h3 class="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
+    <div class="w-[84vw] max-w-[340px] md:w-auto md:max-w-none shrink-0 snap-center flex flex-col max-h-[75vh] md:max-h-[85vh] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 min-h-[150px]">
+      <h3 class="shrink-0 flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
         <span>{{ col.title }}</span>
         <span class="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">{{ col.projects|length }}</span>
       </h3>
-      <div class="space-y-2.5">
+      <div class="flex-1 overflow-y-auto overscroll-contain space-y-2.5 pr-1">
         {% for p in col.projects %}
         <a href="projects/{{ p.slug }}.html"
            data-status="{{ p.kanban_group }}"
