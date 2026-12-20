@@ -1,0 +1,556 @@
+{% extends "base.html" %}
+{% block title %}Project &amp; Reward Dashboard — Trustable Managing Partner{% endblock %}
+{% block head_assets %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/vis-network@9.1.9/standalone/umd/vis-network.min.js" defer></script>
+<style>
+  div.vis-tooltip {
+    background-color: #0f172a !important;
+    color: #f8fafc !important;
+    border: 1px solid #334155 !important;
+    border-radius: 0.5rem !important;
+    padding: 0.5rem 0.75rem !important;
+    font-family: ui-sans-serif, system-ui, -apple-system, sans-serif !important;
+    font-size: 0.8125rem !important;
+    line-height: 1.4 !important;
+    max-width: 320px !important;
+    white-space: normal !important;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.35) !important;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<!-- Summary Stats -->
+<section class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+  <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
+    <p class="text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">Active Projects</p>
+    <p class="text-2xl font-bold mt-1">{{ stats.active_count }}</p>
+    <p class="text-xs text-slate-500 mt-1">{{ stats.total_count }} total tracked</p>
+  </div>
+  <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
+    <p class="text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">At Risk / Overdue</p>
+    <p class="text-2xl font-bold mt-1 {{ 'text-rose-500' if stats.overdue_count > 0 else 'text-emerald-500' }}">{{ stats.overdue_count }}</p>
+    <p class="text-xs text-slate-500 mt-1">Due within 3 days or past due</p>
+  </div>
+  <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
+    <p class="text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">Competing Rewards</p>
+    <p class="text-2xl font-bold mt-1 {{ 'text-amber-500' if stats.collision_count > 0 else 'text-emerald-500' }}">{{ stats.collision_count }}</p>
+    <p class="text-xs text-slate-500 mt-1">Overlapping deadline pairs</p>
+  </div>
+  <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
+    <p class="text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">Space Reclaimed</p>
+    <p class="text-2xl font-bold mt-1 text-emerald-500">{{ achievement.total_gb_label }}</p>
+    <p class="text-xs text-slate-500 mt-1">{{ achievement.badge }} &middot; Next: {{ achievement.next_target_label }}</p>
+  </div>
+</section>
+
+<!-- Kanban Board -->
+<section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm mb-6">
+  <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+    <div>
+      <h2 class="text-lg font-semibold">Kanban Board</h2>
+      <p class="text-sm text-slate-500 dark:text-slate-400">Click any card to open its full dedicated page.</p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <input id="project-search" type="search" placeholder="Search projects or rewards..."
+        class="px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500 min-w-[200px]">
+      <button type="button" data-filter="all" class="filter-btn px-3 py-1.5 text-xs font-medium rounded-lg border border-emerald-500 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 cursor-pointer">All</button>
+      <button type="button" data-filter="active" class="filter-btn px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer">Active</button>
+      <button type="button" data-filter="on_hold" class="filter-btn px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer">On Hold</button>
+      <button type="button" data-filter="done" class="filter-btn px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer">Done</button>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+    {% for col in kanban_columns %}
+    <div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 min-h-[150px]">
+      <h3 class="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
+        <span>{{ col.title }}</span>
+        <span class="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">{{ col.projects|length }}</span>
+      </h3>
+      <div class="space-y-2.5">
+        {% for p in col.projects %}
+        <a href="projects/{{ p.slug }}.html"
+           data-status="{{ p.kanban_group }}"
+           data-search="{{ (p.name ~ ' ' ~ p.slug ~ ' ' ~ p.purpose ~ ' ' ~ p.career_reward ~ ' ' ~ p.social_reward ~ ' ' ~ p.personal_motivation)|lower }}"
+           class="p-card block rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 hover:border-emerald-500 hover:-translate-y-0.5 transition">
+          <div class="font-semibold text-sm mb-1">{{ p.name }}</div>
+          <p class="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 mb-2">{{ p.purpose }}</p>
+          <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span class="px-2 py-0.5 rounded-full font-semibold {{ p.risk_tailwind }}">{{ p.deadline_label }}</span>
+            <span class="text-slate-500">{{ p.milestone_done }}/{{ p.milestone_total }} steps</span>
+            {% if p.collision_count > 0 %}
+            <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300 font-semibold">{{ p.collision_count }} overlap</span>
+            {% endif %}
+          </div>
+        </a>
+        {% else %}
+        <p class="text-xs text-slate-400 italic">Nothing here right now.</p>
+        {% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+<!-- Temporal Timeline + Competing Rewards -->
+<section class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
+  <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm">
+    <h2 class="text-lg font-semibold">Temporal Timeline (Days Left)</h2>
+    <p class="text-sm text-slate-500 dark:text-slate-400 mb-3">Click any bar to jump into that project's page.</p>
+    <div class="relative h-72 w-full"><canvas id="timelineChart"></canvas></div>
+  </div>
+
+  <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm">
+    <h2 class="text-lg font-semibold">Competing Rewards Alert</h2>
+    <p class="text-sm text-slate-500 dark:text-slate-400 mb-3">Active projects whose target dates sit within 3 days of each other.</p>
+    <div class="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+      {% if collisions %}
+        {% for c in collisions %}
+        <div class="rounded-xl border-l-4 {{ 'border-rose-500 bg-rose-50 dark:bg-rose-950/30' if c.gap_days == 0 else 'border-amber-500 bg-amber-50 dark:bg-amber-950/30' }} p-3 text-sm">
+          <p class="font-semibold">
+            <a class="hover:underline" href="projects/{{ c.a_slug }}.html">{{ c.a_name }}</a> &amp;
+            <a class="hover:underline" href="projects/{{ c.b_slug }}.html">{{ c.b_name }}</a>
+            <span class="text-xs font-normal text-slate-500 dark:text-slate-400">
+              — {{ 'same target date' if c.gap_days == 0 else c.gap_days ~ ' day(s) apart' }} ({{ c.window_label }})
+            </span>
+          </p>
+          <p class="text-xs text-slate-600 dark:text-slate-300 mt-1">What could slip: {{ c.reward_note }}</p>
+        </div>
+        {% endfor %}
+      {% else %}
+        <p class="text-sm text-slate-500">No overlapping deadlines detected right now — your schedule has breathing room.</p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<!-- Interactive Triplet Network Map -->
+<section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm mb-6">
+  <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 mb-3">
+    <div>
+      <h2 class="text-lg font-semibold">Life &amp; Reward Map (Triplets)</h2>
+      <p class="text-sm text-slate-500 dark:text-slate-400">Zoomable &amp; pannable map. Drag nodes to explore connections, or double-click any project node to open its dedicated page.</p>
+    </div>
+    <div class="flex items-center gap-2 shrink-0">
+      <input id="net-search" type="search" placeholder="Search projects or triplets..."
+        aria-label="Fuzzy search projects or triplets"
+        class="px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-400 w-[210px] sm:w-[230px]">
+      <span id="net-count-badge" class="px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300 whitespace-nowrap min-w-[116px] text-center">{{ triplet_count }} connections</span>
+    </div>
+  </div>
+  <div class="relative">
+    <div id="triplet-network" class="h-[28rem] sm:h-[32rem] w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"></div>
+    <div class="pointer-events-none absolute bottom-3 left-3 hidden sm:flex items-center gap-1.5 rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-white/85 dark:bg-slate-900/85 backdrop-blur px-2.5 py-1.5 text-[11px] text-slate-600 dark:text-slate-300 shadow-sm">
+      <span>Scroll to zoom</span>
+      <span aria-hidden="true">&middot;</span>
+      <span>Drag to pan</span>
+      <span aria-hidden="true">&middot;</span>
+      <span>Double-click project</span>
+    </div>
+    <div class="absolute bottom-3 right-3 flex items-center gap-1 rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-white/90 dark:bg-slate-900/90 backdrop-blur p-1 shadow-sm" role="group" aria-label="Map zoom controls">
+      <button type="button" id="net-zoom-out" title="Zoom out" aria-label="Zoom out" class="h-8 w-8 rounded-md text-base font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer">&minus;</button>
+      <button type="button" id="net-fit" title="Fit all nodes" aria-label="Fit all nodes" class="h-8 px-2.5 rounded-md text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer">Fit</button>
+      <button type="button" id="net-zoom-in" title="Zoom in" aria-label="Zoom in" class="h-8 w-8 rounded-md text-base font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer">+</button>
+    </div>
+  </div>
+</section>
+
+<!-- Storage Hygiene -->
+<section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm">
+  <h2 class="text-lg font-semibold">Storage Hygiene — Top Reclaimable Folders (MB)</h2>
+  <p class="text-sm text-slate-500 dark:text-slate-400 mb-3">Dry-run only. Last scan: {{ scan.scanned_at }} ({{ scan.total_reclaimable_human }}).</p>
+  <div class="relative h-72 w-full"><canvas id="storageChart"></canvas></div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    const search = document.getElementById('project-search');
+    const btns = document.querySelectorAll('.filter-btn');
+    let current = 'all';
+    const apply = () => {
+      const q = (search ? search.value : '').trim().toLowerCase();
+      document.querySelectorAll('.p-card').forEach(el => {
+        const okStatus = current === 'all' || el.dataset.status === current;
+        const okText = !q || (el.dataset.search || '').includes(q);
+        el.style.display = okStatus && okText ? 'block' : 'none';
+      });
+    };
+    if (search) search.addEventListener('input', apply);
+    btns.forEach(b => b.addEventListener('click', () => {
+      btns.forEach(x => x.classList.remove('border-emerald-500', 'bg-emerald-500/15', 'text-emerald-600', 'dark:text-emerald-400'));
+      b.classList.add('border-emerald-500', 'bg-emerald-500/15', 'text-emerald-600', 'dark:text-emerald-400');
+      current = b.dataset.filter || 'all';
+      apply();
+    }));
+  })();
+
+  window.addEventListener('DOMContentLoaded', () => {
+    const tl = {{ timeline_payload_json | safe }};
+    if (window.Chart && tl.labels.length) {
+      new Chart(document.getElementById('timelineChart'), {
+        type: 'bar',
+        data: { labels: tl.labels, datasets: [{ data: tl.days, backgroundColor: tl.colors, borderRadius: 6 }] },
+        options: {
+          indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+          onClick: (_, els) => { if (els.length) window.location.href = `projects/${tl.slugs[els[0].index]}.html`; },
+          plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${c.raw} day(s) — ${tl.dates[c.dataIndex]}` } } }
+        }
+      });
+    }
+
+    const st = {{ storage_payload_json | safe }};
+    if (window.Chart && st.labels.length) {
+      new Chart(document.getElementById('storageChart'), {
+        type: 'bar',
+        data: { labels: st.labels, datasets: [{ data: st.sizes_mb, backgroundColor: '#10b981', borderRadius: 6 }] },
+        options: {
+          indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${st.human_sizes[c.dataIndex]} — ${st.full_paths[c.dataIndex]}` } } }
+        }
+      });
+    }
+
+    const gd = {{ graph_payload_json | safe }};
+    if (window.vis && document.getElementById('triplet-network')) {
+      const net = new vis.Network(
+        document.getElementById('triplet-network'),
+        { nodes: new vis.DataSet(gd.nodes), edges: new vis.DataSet(gd.edges) },
+        {
+          physics: {
+            enabled: true,
+            solver: 'barnesHut',
+            stabilization: { enabled: true, iterations: 300, updateInterval: 25, fit: true },
+            barnesHut: {
+              gravitationalConstant: -8000,
+              centralGravity: 0.35,
+              springLength: 190,
+              springConstant: 0.04,
+              damping: 0.25,
+              avoidOverlap: 1
+            }
+          },
+          interaction: { hover: true, zoomView: true, dragView: true, navigationButtons: false },
+          edges: {
+            arrows: { to: { enabled: true, scaleFactor: 0.7 } },
+            font: { size: 11, color: '#cbd5e1', strokeWidth: 3, strokeColor: '#0f172a' },
+            color: { color: '#64748b', highlight: '#10b981' },
+            smooth: false
+          },
+          nodes: {
+            shape: 'box',
+            margin: 10,
+            font: { color: '#f8fafc', size: 12 },
+            color: {
+              hover: { background: '#0f766e', border: '#5eead4' },
+              highlight: { background: '#047857', border: '#f8fafc' }
+            }
+          }
+        }
+      );
+      const isProjectNode = (id) => String(id).startsWith('project:');
+      const clusterPad = 20;
+      const getClusterMembers = (projId) => [projId, ...net.getConnectedNodes(projId)];
+      const computeClusterCircle = (projId, pos, boxes) => {
+        const members = getClusterMembers(projId);
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        members.forEach(id => {
+          if (!pos[id] || !boxes[id]) return;
+          minX = Math.min(minX, pos[id].x - boxes[id].w / 2);
+          maxX = Math.max(maxX, pos[id].x + boxes[id].w / 2);
+          minY = Math.min(minY, pos[id].y - boxes[id].h / 2);
+          maxY = Math.max(maxY, pos[id].y + boxes[id].h / 2);
+        });
+        const cx = (minX + maxX) / 2;
+        const cy = (minY + maxY) / 2;
+        let r = 0;
+        members.forEach(id => {
+          if (!pos[id] || !boxes[id]) return;
+          const dx = Math.abs(pos[id].x - cx) + boxes[id].w / 2;
+          const dy = Math.abs(pos[id].y - cy) + boxes[id].h / 2;
+          r = Math.max(r, Math.hypot(dx, dy));
+        });
+        return { cx, cy, r: r + clusterPad, members };
+      };
+      const getNodeBoxes = (ids) => {
+        const boxes = {};
+        ids.forEach(id => {
+          const b = net.getBoundingBox(id);
+          boxes[id] = {
+            w: Math.min(260, Math.max(80, b.right - b.left)),
+            h: Math.min(90, Math.max(30, b.bottom - b.top))
+          };
+        });
+        return boxes;
+      };
+      const resolveCollisions = (anchorIds = new Set()) => {
+        const ids = gd.nodes.map(n => n.id);
+        const projIds = ids.filter(isProjectNode);
+        const pos = net.getPositions(ids);
+        const boxes = getNodeBoxes(ids);
+        const moved = new Set();
+
+        // 1. Keep individual nodes separated at 1.5x buffer
+        for (let pass = 0; pass < 14; pass++) {
+          let any = false;
+          for (let i = 0; i < ids.length; i++) {
+            for (let j = i + 1; j < ids.length; j++) {
+              const a = ids[i], b = ids[j];
+              const isParentChild = (isProjectNode(a) && net.getConnectedNodes(a).includes(b)) ||
+                                    (isProjectNode(b) && net.getConnectedNodes(b).includes(a));
+              const padX = isParentChild ? 18 : (24 * 1.5);
+              const padY = isParentChild ? 18 : (18 * 1.5);
+              const minDx = ((boxes[a].w + boxes[b].w) / 2) + padX;
+              const minDy = ((boxes[a].h + boxes[b].h) / 2) + padY;
+              const dx = pos[b].x - pos[a].x;
+              const dy = pos[b].y - pos[a].y;
+              if (Math.abs(dx) < minDx && Math.abs(dy) < minDy) {
+                any = true;
+                const ox = minDx - Math.abs(dx);
+                const oy = minDy - Math.abs(dy);
+                const pushX = ox < oy;
+                const sign = pushX ? (dx >= 0 ? 1 : -1) : (dy >= 0 ? 1 : -1);
+                const amt = pushX ? ox : oy;
+                const aFixed = anchorIds.has(a) && !anchorIds.has(b);
+                const bFixed = anchorIds.has(b) && !anchorIds.has(a);
+                if (pushX) {
+                  if (aFixed) { pos[b].x += sign * amt; moved.add(b); }
+                  else if (bFixed) { pos[a].x -= sign * amt; moved.add(a); }
+                  else { pos[a].x -= sign * amt / 2; pos[b].x += sign * amt / 2; moved.add(a); moved.add(b); }
+                } else {
+                  if (aFixed) { pos[b].y += sign * amt; moved.add(b); }
+                  else if (bFixed) { pos[a].y -= sign * amt; moved.add(a); }
+                  else { pos[a].y -= sign * amt / 2; pos[b].y += sign * amt / 2; moved.add(a); moved.add(b); }
+                }
+              }
+            }
+          }
+          if (!any) break;
+        }
+
+        // 2. Separate entire project cluster boundary circles so triplets never interleave
+        const clusterGap = 48;
+        for (let pass = 0; pass < 16; pass++) {
+          let any = false;
+          for (let i = 0; i < projIds.length; i++) {
+            for (let j = i + 1; j < projIds.length; j++) {
+              const ca = computeClusterCircle(projIds[i], pos, boxes);
+              const cb = computeClusterCircle(projIds[j], pos, boxes);
+              let dx = cb.cx - ca.cx;
+              let dy = cb.cy - ca.cy;
+              const dist = Math.hypot(dx, dy) || 1;
+              const minDist = ca.r + cb.r + clusterGap;
+              if (dist < minDist) {
+                any = true;
+                const push = minDist - dist;
+                const nx = dx / dist;
+                const ny = dy / dist;
+                const aFixed = anchorIds.has(projIds[i]) && !anchorIds.has(projIds[j]);
+                const bFixed = anchorIds.has(projIds[j]) && !anchorIds.has(projIds[i]);
+                if (aFixed) {
+                  cb.members.forEach(id => { pos[id].x += nx * push; pos[id].y += ny * push; moved.add(id); });
+                } else if (bFixed) {
+                  ca.members.forEach(id => { pos[id].x -= nx * push; pos[id].y -= ny * push; moved.add(id); });
+                } else {
+                  ca.members.forEach(id => { pos[id].x -= nx * push / 2; pos[id].y -= ny * push / 2; moved.add(id); });
+                  cb.members.forEach(id => { pos[id].x += nx * push / 2; pos[id].y += ny * push / 2; moved.add(id); });
+                }
+              }
+            }
+          }
+          if (!any) break;
+        }
+        moved.forEach(id => net.moveNode(id, pos[id].x, pos[id].y));
+      };
+
+      let matchedNodeIds = new Set();
+
+      // Draw subtle dashed lavender boundary border behind each project cluster
+      // (highlighted with a soft lavender fill when any node in the cluster matches search)
+      net.on('beforeDrawing', (ctx) => {
+        const ids = gd.nodes.map(n => n.id);
+        const projIds = ids.filter(isProjectNode);
+        const pos = net.getPositions(ids);
+        const boxes = getNodeBoxes(ids);
+        const isDark = document.documentElement.classList.contains('dark');
+        ctx.save();
+        projIds.forEach(pid => {
+          const c = computeClusterCircle(pid, pos, boxes);
+          const isMatched = matchedNodeIds.size > 0 && c.members.some(id => matchedNodeIds.has(id));
+          ctx.beginPath();
+          ctx.arc(c.cx, c.cy, c.r, 0, Math.PI * 2);
+          if (isMatched) {
+            ctx.fillStyle = isDark ? 'rgba(167, 139, 250, 0.14)' : 'rgba(124, 58, 237, 0.10)';
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.setLineDash([7, 5]);
+            ctx.strokeStyle = isDark ? 'rgba(196, 181, 253, 0.8)' : 'rgba(109, 40, 217, 0.7)';
+          } else {
+            ctx.lineWidth = 1.25;
+            ctx.setLineDash([7, 6]);
+            ctx.strokeStyle = isDark ? 'rgba(167, 139, 250, 0.35)' : 'rgba(124, 58, 237, 0.28)';
+          }
+          ctx.stroke();
+        });
+        ctx.restore();
+      });
+
+      const layoutClustersCleanly = () => {
+        const ids = gd.nodes.map(n => n.id);
+        const projIds = ids.filter(isProjectNode);
+        const boxes = getNodeBoxes(ids);
+        // 1. Place each project's connected triplets tightly & symmetrically around it
+        projIds.forEach(pid => {
+          const children = net.getConnectedNodes(pid);
+          if (!children.length) return;
+          const pBox = boxes[pid] || { w: 180, h: 50 };
+          children.forEach((cid, idx) => {
+            const angle = (Math.PI * 2 * idx) / children.length - Math.PI / 2;
+            const rx = 260;
+            const ry = 135;
+            net.moveNode(cid, Math.cos(angle) * rx, Math.sin(angle) * ry);
+          });
+          net.moveNode(pid, 0, 0);
+        });
+        // 2. Pack each cluster into a clean grid with generous outer gap
+        const pos = net.getPositions(ids);
+        const circles = projIds.map(pid => ({ pid, ...computeClusterCircle(pid, pos, boxes) }));
+        const cols = Math.max(2, Math.ceil(Math.sqrt(circles.length)));
+        const maxR = circles.reduce((m, c) => Math.max(m, c.r), 180);
+        const cell = maxR * 2 + 36;
+        circles.forEach((c, i) => {
+          const col = i % cols;
+          const row = Math.floor(i / cols);
+          const tx = col * cell;
+          const ty = row * cell;
+          const dx = tx - c.cx;
+          const dy = ty - c.cy;
+          c.members.forEach(id => {
+            if (pos[id]) net.moveNode(id, pos[id].x + dx, pos[id].y + dy);
+          });
+        });
+      };
+
+      net.once('stabilizationIterationsDone', () => {
+        net.setOptions({ physics: false });
+        layoutClustersCleanly();
+        net.fit({ animation: { duration: 250 } });
+      });
+      const netEl = document.getElementById('triplet-network');
+      const zoomBy = (factor) => net.moveTo({ scale: Math.max(0.05, Math.min(3.0, net.getScale() * factor)), animation: { duration: 180 } });
+      const zoomIn = document.getElementById('net-zoom-in');
+      const zoomOut = document.getElementById('net-zoom-out');
+      const fitBtn = document.getElementById('net-fit');
+      if (zoomIn) zoomIn.addEventListener('click', () => zoomBy(1.75));
+      if (zoomOut) zoomOut.addEventListener('click', () => zoomBy(1 / 1.75));
+      if (fitBtn) fitBtn.addEventListener('click', () => net.fit({ animation: { duration: 250 } }));
+      if (netEl) {
+        netEl.addEventListener('wheel', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          zoomBy(e.deltaY < 0 ? 1.75 : 1 / 1.75);
+        }, { passive: false, capture: true });
+      }
+      let dragGroup = null;
+      net.on('dragStart', (params) => {
+        if (params.nodes.length !== 1) return;
+        const rootId = params.nodes[0];
+        if (!String(rootId).startsWith('project:')) return;
+        const ids = [rootId, ...net.getConnectedNodes(rootId)];
+        dragGroup = { rootId, startPositions: net.getPositions(ids) };
+      });
+      net.on('dragging', () => {
+        if (!dragGroup) return;
+        const current = net.getPositions([dragGroup.rootId])[dragGroup.rootId];
+        const origin = dragGroup.startPositions[dragGroup.rootId];
+        if (!current || !origin) return;
+        const dx = current.x - origin.x;
+        const dy = current.y - origin.y;
+        Object.entries(dragGroup.startPositions).forEach(([id, pos]) => {
+          if (id !== String(dragGroup.rootId)) {
+            net.moveNode(id, pos.x + dx, pos.y + dy);
+          }
+        });
+      });
+      net.on('dragEnd', (params) => {
+        const anchors = new Set(params.nodes || []);
+        if (dragGroup) Object.keys(dragGroup.startPositions).forEach(id => anchors.add(id));
+        dragGroup = null;
+        resolveCollisions(anchors);
+      });
+      const netSearch = document.getElementById('net-search');
+      const netBadge = document.getElementById('net-count-badge');
+      const defaultBadge = netBadge ? netBadge.textContent : '';
+      const editDist1 = (a, b) => {
+        if (Math.abs(a.length - b.length) > 1) return false;
+        let i = 0, j = 0, diffs = 0;
+        while (i < a.length && j < b.length) {
+          if (a[i] === b[j]) { i++; j++; }
+          else {
+            if (++diffs > 1) return false;
+            if (a.length > b.length) i++;
+            else if (b.length > a.length) j++;
+            else { i++; j++; }
+          }
+        }
+        return diffs + (a.length - i) + (b.length - j) <= 1;
+      };
+      const fuzzyMatch = (text, query) => {
+        const hay = String(text || '').toLowerCase();
+        const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+        const words = hay.split(/[^a-z0-9]+/).filter(Boolean);
+        return tokens.every(tok => {
+          if (hay.includes(tok)) return true;
+          if (tok.length < 4) return false;
+          return words.some(w => editDist1(tok, w));
+        });
+      };
+      const runNetSearch = (shouldFocus) => {
+        if (!netSearch) return;
+        const q = netSearch.value.trim();
+        if (!q) {
+          matchedNodeIds = new Set();
+          net.unselectAll();
+          net.redraw();
+          if (netBadge) netBadge.textContent = defaultBadge;
+          if (shouldFocus) net.fit({ animation: { duration: 250 } });
+          return;
+        }
+        const matched = gd.nodes
+          .filter(n => fuzzyMatch(`${n.label || ''} ${n.title || ''} ${n.id || ''}`, q))
+          .map(n => n.id);
+        matchedNodeIds = new Set(matched);
+        net.selectNodes(matched);
+        net.redraw();
+        if (netBadge) netBadge.textContent = matched.length === 1 ? '1 match' : `${matched.length} matches`;
+        if (matched.length === 1) {
+          net.focus(matched[0], { scale: 1.05, animation: { duration: 240 } });
+        } else if (matched.length > 1) {
+          net.fit({ nodes: matched, animation: { duration: 240 } });
+        }
+      };
+      if (netSearch) {
+        netSearch.addEventListener('input', () => runNetSearch(false));
+        netSearch.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') {
+            netSearch.value = '';
+            runNetSearch(true);
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            runNetSearch(true);
+          }
+        });
+      }
+
+      net.on('doubleClick', (params) => {
+        if (params.nodes.length === 1 && String(params.nodes[0]).startsWith('project:')) {
+          window.location.href = `projects/${String(params.nodes[0]).slice(8)}.html`;
+        }
+      });
+    }
+  });
+</script>
+{% endblock %}

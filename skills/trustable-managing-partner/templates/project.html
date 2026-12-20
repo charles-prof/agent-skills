@@ -1,0 +1,161 @@
+{% extends "base.html" %}
+{% block title %}{{ project.name }} — Trustable Managing Partner{% endblock %}
+{% block header_title %}{{ project.name }}{% endblock %}
+{% block header_sub %}{{ project.purpose or 'Dedicated project view — calm, clear, and focused.' }}{% endblock %}
+{% block head_assets %}
+{% if project_collisions %}
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/vis-timeline@7.7.3/styles/vis-timeline-graph2d.min.css">
+<script src="https://cdn.jsdelivr.net/npm/vis-timeline@7.7.3/standalone/umd/vis-timeline-graph2d.min.js" defer></script>
+{% endif %}
+{% endblock %}
+{% block nav_links %}
+  <a href="../dashboard.html" class="px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-emerald-500">&larr; Back to Overview</a>
+{% endblock %}
+
+{% block content %}
+<section class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+  <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
+    <p class="text-xs uppercase tracking-wider text-slate-500">Timeline &amp; Risk</p>
+    <p class="text-lg font-bold mt-1">{{ project.deadline_label }}</p>
+    <p class="text-xs text-slate-500 mt-1">{{ project.timeline_target or 'No target date set' }}</p>
+  </div>
+  <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
+    <p class="text-xs uppercase tracking-wider text-slate-500">Progress</p>
+    <p class="text-2xl font-bold mt-1">{{ project.milestone_done }}/{{ project.milestone_total }}</p>
+    <p class="text-xs text-slate-500 mt-1">{{ project.progress_pct }}% milestones done</p>
+  </div>
+  <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
+    <p class="text-xs uppercase tracking-wider text-slate-500">Competing Rewards</p>
+    <p class="text-2xl font-bold mt-1 {{ 'text-amber-500' if project_collisions else 'text-emerald-500' }}">{{ project_collisions|length }}</p>
+    <p class="text-xs text-slate-500 mt-1">Overlapping active projects</p>
+  </div>
+  <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
+    <p class="text-xs uppercase tracking-wider text-slate-500">Visibility</p>
+    <p class="text-lg font-bold mt-1">{{ project.share_tier }}</p>
+    <p class="text-xs text-slate-500 mt-1">{{ project.slug }}</p>
+  </div>
+</section>
+
+<section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm mb-6">
+  <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+    <h2 class="text-lg font-semibold">Why This Project Matters to Me</h2>
+    <span class="px-2.5 py-1 rounded-full text-xs font-semibold {{ project.risk_tailwind }}">{{ project.kanban_label }}</span>
+  </div>
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+    <div class="space-y-3">
+      <div><p class="text-xs uppercase font-semibold text-slate-500">Career &amp; Money Reward</p><p class="mt-0.5">{{ project.career_reward or 'Not captured yet.' }}</p></div>
+      <div><p class="text-xs uppercase font-semibold text-slate-500">Social / Family / Team Impact</p><p class="mt-0.5">{{ project.social_reward or 'Not captured yet.' }}</p></div>
+    </div>
+    <div class="space-y-3">
+      <div><p class="text-xs uppercase font-semibold text-slate-500">Personal Motivation</p><p class="mt-0.5">{{ project.personal_motivation or 'Not captured yet.' }}</p></div>
+      <div><p class="text-xs uppercase font-semibold text-slate-500">Plain-English Next Step</p><p class="mt-0.5 text-emerald-600 dark:text-emerald-400 font-medium">{{ project.next_step }}</p></div>
+    </div>
+  </div>
+</section>
+
+{% if project_collisions %}
+<section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm mb-6">
+  <h2 class="text-lg font-semibold">Competing Rewards Overlap</h2>
+  <p class="text-sm text-slate-500 dark:text-slate-400 mb-3">Visual timeline of projects fighting for the same deadline window. Double-click another project bar to open it.</p>
+  <div id="overlap-timeline" class="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 mb-4"></div>
+  <div class="space-y-2">
+    {% for c in project_collisions %}
+    <div class="rounded-xl border-l-4 {{ 'border-rose-500 bg-rose-50 dark:bg-rose-950/30' if c.gap_days == 0 else 'border-amber-500 bg-amber-50 dark:bg-amber-950/30' }} p-3 text-sm">
+      Overlaps with <a class="font-semibold hover:underline" href="{{ c.other_slug }}.html">{{ c.other_name }}</a>
+      ({{ 'same target date' if c.gap_days == 0 else c.gap_days ~ ' day(s) apart' }}, {{ c.window_label }}).
+      <p class="text-xs text-slate-600 dark:text-slate-300 mt-1">Consider staggering one of these dates so neither reward slips.</p>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm mb-6">
+  <h2 class="text-lg font-semibold mb-1">Relationship Map (Triplets)</h2>
+  <p class="text-sm text-slate-500 dark:text-slate-400 mb-3">How this project connects to your rewards, people, and milestones.</p>
+  <div class="space-y-2">
+    {% for t in triplets %}
+    <div class="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-3 py-2 text-sm">
+      <strong class="font-semibold">{{ t.subject }}</strong>
+      <span class="text-emerald-600 dark:text-emerald-400 font-semibold">&rarr; {{ t.predicate }} &rarr;</span>
+      <span>{{ t.object }}</span>
+      <span class="ml-auto px-2 py-0.5 rounded-full text-[11px] bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300">{{ t.kind }}</span>
+    </div>
+    {% else %}
+    <p class="text-sm text-slate-500">No relationships recorded yet.</p>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm mb-6">
+  <div class="flex items-center justify-between mb-2">
+    <h2 class="text-lg font-semibold">Milestones &amp; Progress</h2>
+    <span class="text-xs font-semibold text-emerald-600 dark:text-emerald-400">{{ project.progress_pct }}% complete</span>
+  </div>
+  <div class="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden mb-4">
+    <div class="h-full bg-emerald-500" style="width:{{ project.progress_pct }}%"></div>
+  </div>
+  <div class="space-y-2">
+    {% for m in milestones %}
+    <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-3 py-2 text-sm">
+      <div>
+        <strong>{{ 'Done:' if m.status == 'done' else 'Next:' }} {{ m.title }}</strong>
+        {% if m.matched_benefit %}<p class="text-xs text-slate-500">Benefit: {{ m.matched_benefit }}</p>{% endif %}
+      </div>
+      <div class="flex items-center gap-2 text-xs">
+        {% if m.due_date %}<span class="text-slate-500">{{ m.due_date }}</span>{% endif %}
+        <span class="px-2 py-0.5 rounded-full font-semibold {{ 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' if m.status == 'done' else 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300' }}">{{ m.status }}</span>
+      </div>
+    </div>
+    {% else %}
+    <p class="text-sm text-slate-500">No milestones added yet for this project.</p>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
+  <h2 class="text-lg font-semibold mb-1">Storage Footprint</h2>
+  <p class="text-xs text-slate-500 mb-3">Folder: {{ project.path }}</p>
+  <div class="space-y-2">
+    {% for item in storage_items %}
+    <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-3 py-2 text-sm">
+      <div>
+        <strong>{{ item.category }}</strong>
+        <p class="text-xs text-slate-500">{{ item.path }}</p>
+      </div>
+      <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">{{ item.size_human }}</span>
+    </div>
+    {% else %}
+    <p class="text-sm text-slate-500">No reclaimable vendor/cache folders detected for this project in the latest scan.</p>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+{% if project_collisions %}
+<script>
+  window.addEventListener('DOMContentLoaded', () => {
+    const el = document.getElementById('overlap-timeline');
+    const items = {{ overlap_timeline_json | safe }};
+    if (!window.vis || !el || !items.length) return;
+    const timeline = new vis.Timeline(
+      el,
+      new vis.DataSet(items),
+      {
+        stack: true,
+        zoomable: true,
+        moveable: true,
+        margin: { item: 8, axis: 10 },
+        orientation: 'top'
+      }
+    );
+    timeline.on('doubleClick', (props) => {
+      if (props.item && props.item !== {{ project.slug | tojson }}) {
+        window.location.href = `${props.item}.html`;
+      }
+    });
+  });
+</script>
+{% endif %}
+{% endblock %}
