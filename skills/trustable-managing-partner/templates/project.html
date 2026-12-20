@@ -18,6 +18,11 @@
     <p class="text-xs uppercase tracking-wider text-slate-500">Timeline &amp; Risk</p>
     <p class="text-lg font-bold mt-1">{{ project.deadline_label }}</p>
     <p class="text-xs text-slate-500 mt-1">{{ project.timeline_target or 'No target date set' }}</p>
+    <form id="timeline-form" class="write-mode-only hidden mt-2 flex items-center gap-1.5">
+      <input id="timeline-input" type="text" value="{{ project.timeline_target or '' }}" placeholder="YYYY-MM-DD"
+        class="w-full min-w-0 px-2 py-1 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+      <button type="submit" class="shrink-0 px-2 py-1 rounded-md text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer">Save</button>
+    </form>
   </div>
   <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
     <p class="text-xs uppercase tracking-wider text-slate-500">Progress</p>
@@ -98,9 +103,16 @@
   <div class="space-y-2">
     {% for m in milestones %}
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-3 py-2 text-sm">
-      <div>
-        <strong>{{ 'Done:' if m.status == 'done' else 'Next:' }} {{ m.title }}</strong>
-        {% if m.matched_benefit %}<p class="text-xs text-slate-500">Benefit: {{ m.matched_benefit }}</p>{% endif %}
+      <div class="flex items-start gap-2.5">
+        <input type="checkbox"
+          class="write-mode-only hidden milestone-toggle mt-1 h-4 w-4 accent-emerald-600 cursor-pointer"
+          data-milestone-id="{{ m.id }}"
+          aria-label="Mark {{ m.title }} as done"
+          {% if m.status == 'done' %}checked{% endif %}>
+        <div>
+          <strong>{{ 'Done:' if m.status == 'done' else 'Next:' }} {{ m.title }}</strong>
+          {% if m.matched_benefit %}<p class="text-xs text-slate-500">Benefit: {{ m.matched_benefit }}</p>{% endif %}
+        </div>
       </div>
       <div class="flex items-center gap-2 text-xs">
         {% if m.due_date %}<span class="text-slate-500">{{ m.due_date }}</span>{% endif %}
@@ -133,6 +145,64 @@
 {% endblock %}
 
 {% block scripts %}
+<script>
+  window.addEventListener('DOMContentLoaded', () => {
+    const projectSlug = {{ project.slug | tojson }};
+    const timelineForm = document.getElementById('timeline-form');
+    const timelineInput = document.getElementById('timeline-input');
+    if (timelineForm && timelineInput) {
+      timelineForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = timelineForm.querySelector('button[type="submit"]');
+        if (btn) btn.disabled = true;
+        try {
+          const res = await fetch('/api/project/update', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ slug: projectSlug, timeline_target: timelineInput.value.trim() }),
+          });
+          const data = await res.json();
+          if (res.ok && data.ok) {
+            window.location.reload();
+          } else {
+            alert(data.error || 'Could not update timeline target.');
+          }
+        } catch {
+          alert('Write Mode server is unreachable.');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      });
+    }
+
+    document.querySelectorAll('.milestone-toggle').forEach((box) => {
+      box.addEventListener('change', async () => {
+        const id = Number(box.dataset.milestoneId);
+        const status = box.checked ? 'done' : 'planned';
+        box.disabled = true;
+        try {
+          const res = await fetch('/api/milestone/toggle', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id, status }),
+          });
+          const data = await res.json();
+          if (res.ok && data.ok) {
+            window.location.reload();
+          } else {
+            box.checked = !box.checked;
+            alert(data.error || 'Could not update milestone.');
+          }
+        } catch {
+          box.checked = !box.checked;
+          alert('Write Mode server is unreachable.');
+        } finally {
+          box.disabled = false;
+        }
+      });
+    });
+  });
+</script>
 {% if project_collisions %}
 <script>
   window.addEventListener('DOMContentLoaded', () => {
