@@ -23,29 +23,25 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+from build_dashboard import generate_dashboard
 from projects_db import MANAGING_DIR, PROJECTS_DB_PATH, connect_projects_db
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-BUILD_SCRIPT = SCRIPT_DIR / "build_dashboard.py"
 ALLOWED_MILESTONE_STATUSES = {"planned", "in_progress", "done", "blocked"}
 
 
 def rebuild_static_dashboard() -> bool:
     """
-    Re-run `build_dashboard.py` after a database mutation.
+    Regenerate the static dashboard HTML directly in-process after a mutation.
 
-    Returns True when the static HTML regenerated cleanly so the browser
-    can refresh with up-to-date counts, timeline bars, and charts.
+    Avoids spawning a subprocess so updates finish instantly and any error is
+    printed clearly in the Write Mode server console.
     """
-    if not BUILD_SCRIPT.exists():
+    try:
+        generate_dashboard()
+        return True
+    except Exception as exc:  # noqa: BLE001
+        print(f"[write-mode] rebuild failed: {exc}", flush=True)
         return False
-    res = subprocess.run(
-        [sys.executable, str(BUILD_SCRIPT)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return res.returncode == 0
 
 
 class DashboardRequestHandler(BaseHTTPRequestHandler):
@@ -81,12 +77,17 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", content_type or "application/octet-stream")
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store, must-revalidate")
         self.end_headers()
         self.wfile.write(data)
 
     def do_GET(self) -> None:  # noqa: N802
         """Handle health checks and static dashboard/project page requests."""
         path = urlparse(self.path).path
+        if path == "/favicon.ico":
+            self.send_response(204)
+            self.end_headers()
+            return
         if path == "/api/health":
             self._send_json(
                 {
@@ -178,7 +179,12 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 return
 
             allowed_fields = (
+                "start_date",
                 "timeline_target",
+                "estimated_hours",
+                "include_weekends",
+                "hours_per_day",
+                "status_override",
                 "purpose",
                 "career_reward",
                 "social_reward",
@@ -187,9 +193,26 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             updates = []
             values = []
             for field in allowed_fields:
-                if field in payload:
+                if field not in payload:
+                    continue
+                raw_val = payload[field]
+                if field == "estimated_hours":
+                    if raw_val in ("", None):
+                        updates.append(f"{field} = ?")
+                        values.append(None)
+                    else:
+                        updates.append(f"{field} = ?")
+                        values.append(max(0.0, float(raw_val)))
+                elif field == "hours_per_day":
+                    val = float(raw_val) if raw_val not in ("", None) else 8.0
                     updates.append(f"{field} = ?")
-                    values.append(str(payload[field]).strip())
+                    values.append(max(0.5, val))
+                elif field == "include_weekends":
+                    updates.append(f"{field} = ?")
+                    values.append(1 if raw_val in (True, 1, "1", "true", "on") else 0)
+                else:
+                    updates.append(f"{field} = ?")
+                    values.append(str(raw_val).strip())
 
             if not updates:
                 self._send_json({"ok": False, "error": "No editable fields provided."}, status=400)

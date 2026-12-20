@@ -50,7 +50,10 @@
   <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
     <div>
       <h2 class="text-lg font-semibold">Kanban Board</h2>
-      <p class="text-sm text-slate-500 dark:text-slate-400">Click any card to open its full dedicated page.</p>
+      <p class="text-sm text-slate-500 dark:text-slate-400">
+        Click any card to open its full dedicated page.
+        <span class="write-mode-only hidden text-emerald-600 dark:text-emerald-400 font-medium">Drag cards between columns to move them.</span>
+      </p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
       <input id="project-search" type="search" placeholder="Search projects or rewards..."
@@ -64,7 +67,7 @@
 
   <div class="flex items-start md:items-stretch md:grid md:grid-cols-2 xl:grid-cols-4 gap-3 overflow-x-auto md:overflow-x-visible snap-x snap-mandatory md:snap-none pb-2 md:pb-0 -mx-4 px-4 md:mx-0 md:px-0">
     {% for col in kanban_columns %}
-    <div class="{{ 'hidden md:flex' if col.projects|length == 0 else 'flex' }} w-[82vw] max-w-[340px] md:w-auto md:max-w-none shrink-0 snap-center flex-col max-h-[75vh] md:max-h-[85vh] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 min-h-[150px]">
+    <div data-col-key="{{ col.key }}" class="kanban-col {{ 'hidden md:flex' if col.projects|length == 0 else 'flex' }} w-[82vw] max-w-[340px] md:w-auto md:max-w-none shrink-0 snap-center flex-col max-h-[75vh] md:max-h-[85vh] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 min-h-[150px] transition-colors">
       <h3 class="shrink-0 flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
         <span>{{ col.title }}</span>
         <span class="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">{{ col.projects|length }}</span>
@@ -72,6 +75,7 @@
       <div class="flex-1 overflow-y-auto overscroll-contain space-y-2.5 pr-1">
         {% for p in col.projects %}
         <a href="projects/{{ p.slug }}.html"
+           data-slug="{{ p.slug }}"
            data-status="{{ p.kanban_group }}"
            data-search="{{ (p.name ~ ' ' ~ p.slug ~ ' ' ~ p.purpose ~ ' ' ~ p.career_reward ~ ' ' ~ p.social_reward ~ ' ' ~ p.personal_motivation)|lower }}"
            class="p-card block rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 hover:border-emerald-500 hover:-translate-y-0.5 transition">
@@ -549,6 +553,62 @@
         if (params.nodes.length === 1 && String(params.nodes[0]).startsWith('project:')) {
           window.location.href = `projects/${String(params.nodes[0]).slice(8)}.html`;
         }
+      });
+    }
+
+    // Write-Mode Kanban drag-and-drop between columns
+    if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
+      let draggedSlug = null;
+      document.querySelectorAll('.p-card').forEach((card) => {
+        card.setAttribute('draggable', 'true');
+        card.addEventListener('dragstart', (e) => {
+          draggedSlug = card.dataset.slug || null;
+          card.classList.add('opacity-50');
+          if (e.dataTransfer && draggedSlug) {
+            e.dataTransfer.setData('text/plain', draggedSlug);
+            e.dataTransfer.effectAllowed = 'move';
+          }
+        });
+        card.addEventListener('dragend', () => {
+          card.classList.remove('opacity-50');
+          draggedSlug = null;
+          document.querySelectorAll('.kanban-col').forEach((col) => {
+            col.classList.remove('ring-2', 'ring-emerald-500');
+          });
+        });
+      });
+
+      document.querySelectorAll('.kanban-col').forEach((col) => {
+        col.addEventListener('dragover', (e) => {
+          if (!draggedSlug) return;
+          e.preventDefault();
+          col.classList.add('ring-2', 'ring-emerald-500');
+        });
+        col.addEventListener('dragleave', () => {
+          col.classList.remove('ring-2', 'ring-emerald-500');
+        });
+        col.addEventListener('drop', async (e) => {
+          e.preventDefault();
+          col.classList.remove('ring-2', 'ring-emerald-500');
+          const slug = draggedSlug || (e.dataTransfer && e.dataTransfer.getData('text/plain'));
+          const colKey = col.dataset.colKey;
+          if (!slug || !colKey) return;
+          try {
+            const res = await fetch('/api/project/update', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ slug, status_override: colKey }),
+            });
+            const data = await res.json();
+            if (res.ok && data.ok) {
+              window.location.reload();
+            } else {
+              alert(data.error || 'Could not move project card.');
+            }
+          } catch {
+            alert('Write Mode server is unreachable.');
+          }
+        });
       });
     }
   });

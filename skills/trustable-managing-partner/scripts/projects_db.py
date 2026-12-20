@@ -24,7 +24,12 @@ CREATE TABLE IF NOT EXISTS projects (
     name TEXT NOT NULL,
     path TEXT NOT NULL UNIQUE,
     purpose TEXT NOT NULL DEFAULT '',
+    start_date TEXT NOT NULL DEFAULT '',
     timeline_target TEXT NOT NULL DEFAULT '',
+    estimated_hours REAL,
+    include_weekends INTEGER NOT NULL DEFAULT 0,
+    hours_per_day REAL NOT NULL DEFAULT 8.0,
+    status_override TEXT NOT NULL DEFAULT '',
     career_reward TEXT NOT NULL DEFAULT '',
     social_reward TEXT NOT NULL DEFAULT '',
     personal_motivation TEXT NOT NULL DEFAULT '',
@@ -45,6 +50,26 @@ CREATE TABLE IF NOT EXISTS project_milestones (
 """
 
 
+def _ensure_effort_columns(conn: sqlite3.Connection) -> None:
+    """
+    Safely add effort-planning columns to existing `projects.db` tables.
+
+    Runs lightweight `PRAGMA table_info` checks so upgrading an older database
+    never loses existing project records or milestones.
+    """
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(projects)").fetchall()}
+    migrations = (
+        ("start_date", "TEXT NOT NULL DEFAULT ''"),
+        ("estimated_hours", "REAL"),
+        ("include_weekends", "INTEGER NOT NULL DEFAULT 0"),
+        ("hours_per_day", "REAL NOT NULL DEFAULT 8.0"),
+        ("status_override", "TEXT NOT NULL DEFAULT ''"),
+    )
+    for col, col_def in migrations:
+        if col not in existing:
+            conn.execute(f"ALTER TABLE projects ADD COLUMN {col} {col_def}")
+
+
 def connect_projects_db(db_path: Path = PROJECTS_DB_PATH) -> sqlite3.Connection:
     """
     Open a SQLite connection to `projects.db` and ensure its schema exists.
@@ -57,6 +82,7 @@ def connect_projects_db(db_path: Path = PROJECTS_DB_PATH) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA_SQL)
+    _ensure_effort_columns(conn)
     return conn
 
 
@@ -142,8 +168,9 @@ def list_projects(db_path: Path = PROJECTS_DB_PATH) -> list[dict[str, object]]:
     with connect_projects_db(db_path) as conn:
         rows = conn.execute(
             """
-            SELECT p.slug, p.name, p.path, p.timeline_target, p.share_tier,
-                   p.purpose, p.career_reward, p.social_reward,
+            SELECT p.slug, p.name, p.path, p.start_date, p.timeline_target,
+                   p.estimated_hours, p.include_weekends, p.hours_per_day, p.status_override,
+                   p.share_tier, p.purpose, p.career_reward, p.social_reward,
                    p.personal_motivation, p.updated_at,
                    COUNT(m.id) AS milestone_total,
                    SUM(CASE WHEN m.status = 'done' THEN 1 ELSE 0 END) AS milestone_done

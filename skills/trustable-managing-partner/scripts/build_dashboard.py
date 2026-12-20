@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import re
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -68,6 +68,177 @@ def format_short_project_label(raw_path: str, category: str) -> str:
     else:
         owner = category
     return f"{owner} ({kind})"
+
+
+def count_working_days(start_d: date, end_d: date, include_weekends: bool = False) -> int:
+    """
+    Count working days between `start_d` and `end_d` inclusive.
+
+    Excludes Saturday (5) and Sunday (6) by default so effort estimates match
+    real-world workweeks unless a project explicitly enables weekends.
+    """
+    if end_d < start_d:
+        return 0
+    total = 0
+    cursor = start_d
+    while cursor <= end_d:
+        if include_weekends or cursor.weekday() < 5:
+            total += 1
+        cursor += timedelta(days=1)
+    return total
+
+
+WORK_WINDOWS_MIN: tuple[tuple[int, int], ...] = (
+    (10 * 60 + 30, 12 * 60 + 30),  # 10:30 - 12:30 (2.0h)
+    (13 * 60 + 30, 15 * 60 + 30),  # 13:30 - 15:30 (2.0h)
+)
+LUNCH_WINDOW_MIN: tuple[int, int] = (12 * 60 + 30, 13 * 60 + 30)  # 12:30 - 13:30
+DEFAULT_FOCUS_CAPACITY_H = 4.0
+
+
+def _fmt_local_dt(d: date, minutes: int) -> str:
+    """Format a date and minute-of-day offset as a vis-timeline local ISO string."""
+    hrs, mins = divmod(minutes, 60)
+    return f"{d.isoformat()}T{hrs:02d}:{mins:02d}:00"
+
+
+def allocate_daily_work_slots(
+    overlap_projects: list[dict[str, object]],
+    primary_slug: str,
+    today: date,
+) -> list[dict[str, object]]:
+    """
+    Distribute each project's daily workload into the 10:30-12:30 and 13:30-15:30
+    focus windows, skipping the 12:30-13:30 lunch break.
+
+    If combined daily hours exceed the 4.0h window (e.g. 1.4h + 3.0h = 4.4h),
+    any remainder is placed after 15:30 and labeled as overflow so no effort is lost.
+    """
+    active = [
+        p for p in overlap_projects
+        if p.get("target_date_obj") is not None and p.get("daily_load_hours") not in (None, 0)
+    ]
+    if not active:
+        return []
+
+    min_d = min(p.get("start_date_obj") or today for p in active)
+    max_d = max(p["target_date_obj"] for p in active)
+    items: list[dict[str, object]] = []
+    palette = [
+        "background:linear-gradient(90deg,#2563eb 0%,#10b981 100%);color:#ffffff;border-color:#0f172a;",
+        "background:linear-gradient(90deg,#d97706 0%,#f59e0b 100%);color:#ffffff;border-color:#78350f;",
+        "background:linear-gradient(90deg,#7c3aed 0%,#a78bfa 100%);color:#ffffff;border-color:#4c1d95;",
+        "background:linear-gradient(90deg,#0d9488 0%,#2dd4bf 100%);color:#ffffff;border-color:#134e4a;",
+    ]
+    color_by_slug = {
+        str(p["slug"]): palette[idx % len(palette)]
+        for idx, p in enumerate(active)
+    }
+
+    cursor_day = min_d
+    while cursor_day <= max_d:
+        slot_cursor = WORK_WINDOWS_MIN[0][0]
+        for proj in active:
+            p_start = proj.get("start_date_obj") or today
+            p_end = proj["target_date_obj"]
+            if not (p_start <= cursor_day <= p_end):
+                continue
+            if not bool(proj.get("include_weekends")) and cursor_day.weekday() >= 5:
+                continue
+
+            slug = str(proj["slug"])
+            name = str(proj["name"])
+            remaining_min = int(round(float(proj["daily_load_hours"]) * 60))
+            if remaining_min <= 0:
+                continue
+
+            # Place across morning (10:30-12:30), afternoon (13:30-15:30), then overflow.
+            chunk_idx = 0
+            while remaining_min > 0:
+                if slot_cursor == LUNCH_WINDOW_MIN[0]:
+                    slot_cursor = LUNCH_WINDOW_MIN[1]
+                elif LUNCH_WINDOW_MIN[0] < slot_cursor < LUNCH_WINDOW_MIN[1]:
+                    slot_cursor = LUNCH_WINDOW_MIN[1]
+
+                if slot_cursor < WORK_WINDOWS_MIN[0][1]:
+                    end_min = min(slot_cursor + remaining_min, WORK_WINDOWS_MIN[0][1])
+                    overflow = False
+                elif slot_cursor < WORK_WINDOWS_MIN[1][1]:
+                    end_min = min(slot_cursor + remaining_min, WORK_WINDOWS_MIN[1][1])
+                    overflow = False
+                else:
+                    end_min = slot_cursor + remaining_min
+                    overflow = True
+
+                dur_min = end_min - slot_cursor
+                dur_h = round(dur_min / 60.0, 2)
+                is_primary = slug == primary_slug
+                suffix = " (overflow)" if overflow else ""
+                start_lbl = f"{slot_cursor // 60:02d}:{slot_cursor % 60:02d}"
+                end_lbl = f"{end_min // 60:02d}:{end_min % 60:02d}"
+                items.append(
+                    {
+                        "id": f"slot:{slug}:{cursor_day.isoformat()}:{chunk_idx}",
+                        "content": f"{name} · {dur_h:g}h{suffix}",
+                        "title": f"{name} ({start_lbl}-{end_lbl}, {dur_h:g}h{suffix})",
+                        "start": _fmt_local_dt(cursor_day, slot_cursor),
+                        "end": _fmt_local_dt(cursor_day, end_min),
+                        "editable": False,
+                        "style": (
+                            f"{color_by_slug[slug]}"
+                            "border-radius:6px;font-size:11px;font-weight:600;"
+                            f"{'opacity:1;' if is_primary else 'opacity:0.9;'}"
+                            f"{'outline:1px dashed #fca5a5;' if overflow else ''}"
+                            "text-shadow:0 1px 2px rgba(0,0,0,0.35);"
+                        ),
+                    }
+                )
+                remaining_min -= dur_min
+                slot_cursor = end_min
+                chunk_idx += 1
+
+        cursor_day += timedelta(days=1)
+    return items
+
+
+def compute_peak_daily_load(
+    timeline_projects: list[dict[str, object]],
+    today: date,
+) -> dict[str, object] | None:
+    """
+    Find the highest combined daily hour load across overlapping project bars.
+
+    Returns a compact summary dict when at least one project has `estimated_hours`
+    so the timeline can display an honest capacity warning banner.
+    """
+    day_loads: dict[date, float] = {}
+    max_capacity = DEFAULT_FOCUS_CAPACITY_H
+    for proj in timeline_projects:
+        est = proj.get("estimated_hours")
+        end_d = proj.get("target_date_obj")
+        if est is None or float(est) <= 0 or end_d is None:
+            continue
+        start_d = proj.get("start_date_obj") or today
+        include_weekends = bool(proj.get("include_weekends"))
+        w_days = count_working_days(start_d, end_d, include_weekends)
+        if w_days <= 0:
+            continue
+        per_day = float(est) / w_days
+        cursor = start_d
+        while cursor <= end_d:
+            if include_weekends or cursor.weekday() < 5:
+                day_loads[cursor] = day_loads.get(cursor, 0.0) + per_day
+            cursor += timedelta(days=1)
+
+    if not day_loads:
+        return None
+    peak_day, peak_hours = max(day_loads.items(), key=lambda kv: kv[1])
+    return {
+        "date": peak_day.strftime("%b %d"),
+        "hours": round(peak_hours, 1),
+        "capacity": round(max_capacity, 1),
+        "overloaded": peak_hours > max_capacity,
+    }
 
 
 def enrich_projects(
@@ -138,6 +309,42 @@ def enrich_projects(
                 proj["timeline_color"] = "#38bdf8"
 
         proj["target_date_obj"] = target_date
+        override = str(proj.get("status_override") or "").strip()
+        if override in ("at_risk", "active", "on_hold", "done"):
+            proj["kanban_col"] = override
+            proj["kanban_group"] = "active" if override == "at_risk" else override
+            override_labels = {
+                "at_risk": "At Risk",
+                "active": "Active & On Track",
+                "on_hold": "On Hold",
+                "done": "Completed",
+            }
+            proj["kanban_label"] = override_labels[override]
+        start_str = str(proj.get("start_date") or "").strip()
+        start_date_obj = parse_target_date(start_str) or today
+        proj["start_date"] = start_str
+        proj["start_date_obj"] = start_date_obj
+        include_weekends = bool(proj.get("include_weekends"))
+        proj["include_weekends"] = 1 if include_weekends else 0
+        hpd = float(proj.get("hours_per_day") or 8.0)
+        proj["hours_per_day"] = hpd
+        raw_est = proj.get("estimated_hours")
+        est_hours = float(raw_est) if raw_est not in (None, "") else None
+        proj["estimated_hours"] = est_hours
+
+        if target_date is not None:
+            w_days = count_working_days(start_date_obj, target_date, include_weekends)
+        else:
+            w_days = 0
+        proj["working_days"] = w_days
+        if est_hours is not None and est_hours > 0:
+            days_equiv = round(est_hours / hpd, 1) if hpd > 0 else 0
+            proj["effort_label"] = f"{est_hours:g}h · ~{days_equiv:g}d"
+            proj["daily_load_hours"] = round(est_hours / w_days, 1) if w_days > 0 else None
+        else:
+            proj["effort_label"] = "No estimate"
+            proj["daily_load_hours"] = None
+
         proj["collision_count"] = 0
         if total == 0:
             proj["next_step"] = "Break this project into 1–3 small milestones so progress feels light and visible."
@@ -346,14 +553,26 @@ def generate_dashboard() -> tuple[Path, int]:
         proj_milestones = [m for m in all_milestones if m["project_slug"] == slug]
         proj_collisions = []
         overlap_items = []
+        overlap_projects = []
         if p.get("target_date_obj") is not None:
+            p_start = p.get("start_date_obj") or today
+            p_badge = (
+                f" <span style='opacity:.9;font-weight:500'>(~{p['daily_load_hours']}h/d)</span>"
+                if p.get("daily_load_hours") is not None
+                else ""
+            )
+            overlap_projects.append(p)
             overlap_items.append(
                 {
                     "id": slug,
-                    "content": f"<b>{p['name']}</b> (this project)",
-                    "start": today.isoformat(),
+                    "content": f"<b>{p['name']}</b> (this project){p_badge}",
+                    "start": p_start.isoformat(),
                     "end": p["target_date_obj"].isoformat(),
-                    "style": "background:#10b981;color:#022c22;border-color:#059669;border-radius:6px;font-weight:600;",
+                    "style": (
+                        "background:linear-gradient(90deg,#2563eb 0%,#f59e0b 52%,#10b981 100%);"
+                        "color:#ffffff;border-color:#0f172a;border-radius:8px;font-weight:600;"
+                        "text-shadow:0 1px 2px rgba(0,0,0,0.45);"
+                    ),
                 }
             )
         for c in collisions:
@@ -366,19 +585,30 @@ def generate_dashboard() -> tuple[Path, int]:
             proj_collisions.append({**c, "other_slug": other_slug, "other_name": other_name})
             other_proj = next((x for x in projects if str(x["slug"]) == other_slug), None)
             if other_proj and other_proj.get("target_date_obj") is not None:
+                o_start = other_proj.get("start_date_obj") or today
+                o_badge = (
+                    f" <span style='opacity:.9;font-weight:500'>(~{other_proj['daily_load_hours']}h/d)</span>"
+                    if other_proj.get("daily_load_hours") is not None
+                    else ""
+                )
+                overlap_projects.append(other_proj)
                 overlap_items.append(
                     {
                         "id": other_slug,
-                        "content": other_name,
-                        "start": today.isoformat(),
+                        "content": f"{other_name}{o_badge}",
+                        "start": o_start.isoformat(),
                         "end": other_proj["target_date_obj"].isoformat(),
                         "style": (
-                            "background:#ef4444;color:#fff;border-color:#dc2626;border-radius:6px;"
-                            if int(c["gap_days"]) == 0
-                            else "background:#f59e0b;color:#451a03;border-color:#d97706;border-radius:6px;"
+                            "background:linear-gradient(90deg,#3b82f6 0%,#f59e0b 50%,#10b981 100%);"
+                            "color:#ffffff;border-color:#1e293b;border-radius:8px;"
+                            "text-shadow:0 1px 2px rgba(0,0,0,0.45);opacity:0.9;"
                         ),
                     }
                 )
+        peak_load = compute_peak_daily_load(overlap_projects, today)
+        daily_slot_items = allocate_daily_work_slots(overlap_projects, slug, today)
+        # Prefer focused 10:30-12:30 / 13:30-15:30 daily blocks when daily loads are available.
+        timeline_items = daily_slot_items if daily_slot_items else overlap_items
         proj_storage = [
             item for item in scan_items if proj_path and str(item.get("path", "")).startswith(proj_path)
         ]
@@ -386,7 +616,9 @@ def generate_dashboard() -> tuple[Path, int]:
             project=p,
             milestones=proj_milestones,
             project_collisions=proj_collisions,
-            overlap_timeline_json=json.dumps(overlap_items),
+            overlap_timeline_json=json.dumps(timeline_items),
+            uses_daily_slots=bool(daily_slot_items),
+            peak_load=peak_load,
             triplets=triplets_by_slug.get(slug, []),
             storage_items=proj_storage,
         )

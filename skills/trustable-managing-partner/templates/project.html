@@ -15,13 +15,49 @@
 {% block content %}
 <section class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
   <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
-    <p class="text-xs uppercase tracking-wider text-slate-500">Timeline &amp; Risk</p>
+    <p class="text-xs uppercase tracking-wider text-slate-500">Timeline &amp; Effort</p>
     <p class="text-lg font-bold mt-1">{{ project.deadline_label }}</p>
-    <p class="text-xs text-slate-500 mt-1">{{ project.timeline_target or 'No target date set' }}</p>
-    <form id="timeline-form" class="write-mode-only hidden mt-2 flex items-center gap-1.5">
-      <input id="timeline-input" type="date" value="{{ project.timeline_target or '' }}"
-        class="w-full min-w-0 px-2 py-1 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500">
-      <button type="submit" class="shrink-0 px-2 py-1 rounded-md text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer">Save</button>
+    <p class="text-xs text-slate-500 mt-1">
+      {{ project.timeline_target or 'No target date set' }}
+      {% if project.daily_load_hours is not none %}
+        · <span class="font-semibold text-amber-600 dark:text-amber-400">~{{ project.daily_load_hours }}h/d</span>
+      {% endif %}
+    </p>
+    <p class="text-[11px] text-slate-500 mt-0.5">
+      {{ project.effort_label }}{% if project.working_days %} · {{ project.working_days }} {{ 'day(s)' if project.include_weekends else 'workday(s)' }}{% endif %}
+    </p>
+    <form id="timeline-form" class="write-mode-only hidden mt-2 space-y-1.5">
+      <div class="grid grid-cols-2 gap-1.5">
+        <label class="block">
+          <span class="text-[10px] uppercase text-slate-500">Start</span>
+          <input id="start-date-input" type="date" value="{{ project.start_date or '' }}"
+            class="w-full min-w-0 px-1.5 py-1 text-[11px] rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+        </label>
+        <label class="block">
+          <span class="text-[10px] uppercase text-slate-500">Deadline</span>
+          <input id="timeline-input" type="date" value="{{ project.timeline_target or '' }}"
+            class="w-full min-w-0 px-1.5 py-1 text-[11px] rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+        </label>
+      </div>
+      <div class="grid grid-cols-2 gap-1.5">
+        <label class="block">
+          <span class="text-[10px] uppercase text-slate-500">Est. Hours</span>
+          <input id="effort-hours-input" type="number" step="0.5" min="0" placeholder="e.g. 15" value="{{ project.estimated_hours if project.estimated_hours is not none else '' }}"
+            class="w-full min-w-0 px-1.5 py-1 text-[11px] rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+        </label>
+        <label class="block">
+          <span class="text-[10px] uppercase text-slate-500">Hrs / Day</span>
+          <input id="hours-per-day-input" type="number" step="0.5" min="0.5" max="24" value="{{ project.hours_per_day or 8 }}"
+            class="w-full min-w-0 px-1.5 py-1 text-[11px] rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+        </label>
+      </div>
+      <div class="flex items-center justify-between gap-2 pt-0.5">
+        <label class="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+          <input id="weekends-input" type="checkbox" class="accent-emerald-600" {% if project.include_weekends %}checked{% endif %}>
+          Include weekends
+        </label>
+        <button type="submit" class="shrink-0 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer">Save</button>
+      </div>
     </form>
   </div>
   <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
@@ -89,7 +125,23 @@
 {% if project_collisions %}
 <section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm mb-6">
   <h2 class="text-lg font-semibold">Competing Rewards Overlap</h2>
-  <p class="text-sm text-slate-500 dark:text-slate-400 mb-3">Visual timeline of projects fighting for the same deadline window. Double-click another project bar to open it.</p>
+  <p class="text-sm text-slate-500 dark:text-slate-400 mb-3">
+    Blue start (vast ocean) &rarr; Amber journey &rarr; Green deadline. Double-click another bar to open it.
+    <span class="write-mode-only hidden text-emerald-600 dark:text-emerald-400 font-medium">Drag any bar or edge to reschedule &amp; auto-save.</span>
+  </p>
+  {% if peak_load %}
+  <div class="mb-3 px-3 py-2 rounded-xl text-xs font-medium flex flex-wrap items-center justify-between gap-2 {{ 'bg-rose-100 text-rose-800 dark:bg-rose-950/50 dark:text-rose-200 border border-rose-300 dark:border-rose-800' if peak_load.overloaded else 'bg-sky-100 text-sky-800 dark:bg-sky-950/40 dark:text-sky-200 border border-sky-200 dark:border-sky-800' }}">
+    <span>
+      {% if peak_load.overloaded %}Overload alert:{% else %}Daily load:{% endif %}
+      <strong>{{ peak_load.hours }}h</strong> on <strong>{{ peak_load.date }}</strong> (capacity {{ peak_load.capacity }}h/d)
+    </span>
+    <span class="opacity-80">Focus: 10:30&ndash;12:30 &amp; 13:30&ndash;15:30 (lunch 12:30&ndash;13:30) &middot; Mon&ndash;Fri</span>
+  </div>
+  {% endif %}
+  <div id="timeline-toast" class="hidden mb-3 px-3 py-2 rounded-xl text-xs bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 flex items-center justify-between gap-3">
+    <span id="timeline-toast-msg">Updated dates.</span>
+    <button id="timeline-undo-btn" type="button" class="underline font-semibold cursor-pointer">Undo</button>
+  </div>
   <div id="overlap-timeline" class="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 mb-4"></div>
   <div class="space-y-2">
     {% for c in project_collisions %}
@@ -190,17 +242,28 @@
         e.preventDefault();
         const btn = timelineForm.querySelector('button[type="submit"]');
         if (btn) btn.disabled = true;
+        const startEl = document.getElementById('start-date-input');
+        const effortEl = document.getElementById('effort-hours-input');
+        const hpdEl = document.getElementById('hours-per-day-input');
+        const wkEl = document.getElementById('weekends-input');
         try {
           const res = await fetch('/api/project/update', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ slug: projectSlug, timeline_target: timelineInput.value.trim() }),
+            body: JSON.stringify({
+              slug: projectSlug,
+              start_date: startEl ? startEl.value.trim() : '',
+              timeline_target: timelineInput.value.trim(),
+              estimated_hours: effortEl && effortEl.value !== '' ? Number(effortEl.value) : null,
+              hours_per_day: hpdEl && hpdEl.value !== '' ? Number(hpdEl.value) : 8,
+              include_weekends: wkEl ? wkEl.checked : false,
+            }),
           });
           const data = await res.json();
           if (res.ok && data.ok) {
             window.location.reload();
           } else {
-            alert(data.error || 'Could not update timeline target.');
+            alert(data.error || 'Could not update timeline & effort.');
           }
         } catch {
           alert('Write Mode server is unreachable.');
@@ -306,19 +369,125 @@
 <script>
   window.addEventListener('DOMContentLoaded', () => {
     const el = document.getElementById('overlap-timeline');
-    const items = {{ overlap_timeline_json | safe }};
-    if (!window.vis || !el || !items.length) return;
-    const timeline = new vis.Timeline(
-      el,
-      new vis.DataSet(items),
-      {
-        stack: true,
-        zoomable: true,
-        moveable: true,
-        margin: { item: 8, axis: 10 },
-        orientation: 'top'
+    const rawItems = {{ overlap_timeline_json | safe }};
+    if (!window.vis || !el || !rawItems.length) return;
+
+    const toIsoDate = (val) => {
+      const d = new Date(val);
+      if (Number.isNaN(d.getTime())) return '';
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    };
+
+    const isWriteMode = window.location.protocol === 'http:' || window.location.protocol === 'https:';
+    const prevDates = {};
+    rawItems.forEach((it) => { prevDates[it.id] = { start: it.start, end: it.end }; });
+    const dataSet = new vis.DataSet(rawItems);
+
+    const toast = document.getElementById('timeline-toast');
+    const toastMsg = document.getElementById('timeline-toast-msg');
+    const undoBtn = document.getElementById('timeline-undo-btn');
+    let lastChange = null;
+
+    const saveDates = async (slug, startIso, endIso) => {
+      const res = await fetch('/api/project/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slug, start_date: startIso, timeline_target: endIso }),
+      });
+      const data = await res.json();
+      return res.ok && data.ok;
+    };
+
+    if (undoBtn) {
+      undoBtn.addEventListener('click', async () => {
+        if (!lastChange) return;
+        const { id, prevStart, prevEnd } = lastChange;
+        const ok = await saveDates(id, prevStart, prevEnd);
+        if (ok) {
+          window.location.reload();
+        }
+      });
+    }
+
+    const includeWeekends = {{ 'true' if project.include_weekends else 'false' }};
+    const usesDailySlots = {{ 'true' if uses_daily_slots else 'false' }};
+    if (rawItems.length) {
+      let minMs = Infinity;
+      let maxMs = -Infinity;
+      rawItems.forEach((it) => {
+        minMs = Math.min(minMs, new Date(it.start).getTime());
+        maxMs = Math.max(maxMs, new Date(it.end || it.start).getTime());
+      });
+      const padDays = usesDailySlots ? 3 : 14;
+      const cursor = new Date(minMs - padDays * 86400000);
+      cursor.setHours(0, 0, 0, 0);
+      const limit = new Date(maxMs + padDays * 86400000);
+      while (cursor <= limit) {
+        const dayIso = toIsoDate(cursor);
+        if (!includeWeekends && cursor.getDay() === 6) {
+          const monStart = new Date(cursor);
+          monStart.setDate(monStart.getDate() + 2);
+          dataSet.add({
+            id: `wknd-${dayIso}`,
+            content: 'Weekend OFF',
+            start: dayIso,
+            end: toIsoDate(monStart),
+            type: 'background',
+            style: 'background:repeating-linear-gradient(-45deg,rgba(148,163,184,0.16),rgba(148,163,184,0.16) 6px,rgba(15,23,42,0.08) 6px,rgba(15,23,42,0.08) 12px);color:#94a3b8;font-size:10px;text-align:center;padding-top:2px;',
+          });
+        }
+        if (usesDailySlots && (includeWeekends || (cursor.getDay() !== 0 && cursor.getDay() !== 6))) {
+          dataSet.add({
+            id: `lunch-${dayIso}`,
+            content: 'Lunch',
+            start: `${dayIso}T12:30:00`,
+            end: `${dayIso}T13:30:00`,
+            type: 'background',
+            style: 'background:rgba(148,163,184,0.18);color:#94a3b8;font-size:9px;text-align:center;padding-top:2px;',
+          });
+        }
+        cursor.setDate(cursor.getDate() + 1);
       }
-    );
+    }
+
+    const timeline = new vis.Timeline(el, dataSet, {
+      stack: true,
+      zoomable: true,
+      moveable: true,
+      editable: (isWriteMode && !usesDailySlots) ? { updateTime: true, add: false, remove: false, updateGroup: false } : false,
+      snap: (date) => {
+        const snapped = new Date(date);
+        snapped.setHours(0, 0, 0, 0);
+        return snapped;
+      },
+      onMove: async (item, callback) => {
+        const startIso = toIsoDate(item.start);
+        const endIso = toIsoDate(item.end || item.start);
+        const prev = prevDates[item.id] || { start: startIso, end: endIso };
+        try {
+          const ok = await saveDates(String(item.id), startIso, endIso);
+          if (ok) {
+            lastChange = { id: String(item.id), prevStart: prev.start, prevEnd: prev.end };
+            prevDates[item.id] = { start: startIso, end: endIso };
+            callback(item);
+            if (toast && toastMsg) {
+              toastMsg.textContent = `Updated ${item.id}: ${startIso} -> ${endIso}`;
+              toast.classList.remove('hidden');
+            }
+          } else {
+            callback(null);
+          }
+        } catch {
+          callback(null);
+        }
+      },
+      margin: { item: 8, axis: 10 },
+      orientation: 'top',
+    });
+
     timeline.on('doubleClick', (props) => {
       if (props.item && props.item !== {{ project.slug | tojson }}) {
         window.location.href = `${props.item}.html`;
