@@ -46,51 +46,67 @@ Want more everyday examples for students, solo builders, or team leads? See [ref
 
 ---
 
-## Getting Started in 2 Minutes
+## Getting Started in 2 Minutes (Tech & Non-Tech)
+
+Whether you prefer running terminal commands or just talking to your AI in plain English, every step works both ways.
 
 ### 1. Install the Skill & Its Two Helpers
 
-```bash
-npx skills add charles-prof/agent-skills --skill trustable-intelligent-partner
-npx skills add obra/superpowers -g
-npx skills add sickn33/agentic-awesome-skills --skill agent-memory-systems -g
-```
+- **Just tell your AI:**
+  > *"Install `trustable-intelligent-partner` from `charles-prof/agent-skills`, along with `obra/superpowers` and `agent-memory-systems`."*
+- **Or run in terminal:**
+  ```bash
+  npx skills add charles-prof/agent-skills --skill trustable-intelligent-partner
+  npx skills add obra/superpowers -g
+  npx skills add sickn33/agentic-awesome-skills --skill agent-memory-systems -g
+  ```
 
 ### 2. Set Up Your Notebook
 
-```bash
-python3 scripts/init_partner.py --backend sqlite --background "software-engineer" --eli5-confirmed
-```
+- **Just tell your AI:**
+  > *"Set up my partner notebook. Explain it to me in plain English first, and ask where I want my memory stored."*
+- **Or run in terminal:**
+  ```bash
+  python3 scripts/init_partner.py --backend sqlite --background "software-engineer" --eli5-confirmed
+  ```
 
 ### 3. Add Your Current Project (Only With Your Approval)
 
-```bash
-python3 scripts/projects.py register \
-  --slug "my-app" \
-  --name "My App" \
-  --timeline "2026-12-30" \
-  --purpose "Launch the new checkout smoothly before New Year" \
-  --career-reward "Happy client renewal and stress-free weekend" \
-  --approved
-```
+- **Just tell your AI:**
+  > *"Remember my project 'My App' — my deadline is Dec 30, my goal is launching smoothly, and finishing on time lets me enjoy a stress-free weekend."*
+- **Or run in terminal:**
+  ```bash
+  python3 scripts/projects.py register \
+    --slug "my-app" \
+    --name "My App" \
+    --timeline "2026-12-30" \
+    --purpose "Launch the new checkout smoothly before New Year" \
+    --career-reward "Happy client renewal and stress-free weekend" \
+    --approved
+  ```
 
 ### 4. Unwind & Wake Up Cleanly
 
-```bash
-# Before closing a long chat, jot down a lesson you never want to repeat
-python3 scripts/remember.py \
-  --topic "deploy-gate" \
-  --memory-type procedural \
-  --emotion caution \
-  --valence -1 \
-  --intensity 5 \
-  --summary "Checked staging first before updating live site" \
-  --why "Protects customers and saves my evening from hotfixes" \
-  --rule "Always check staging before touching live"
+- **Just tell your AI:**
+  - Before ending a session: *"Save the key lesson from today so we never repeat it, then I'll run `/compact`."*
+  - After `/compact` or the next morning: *"Check my partner notebook and remind me where we left off."*
+  - For a mentor or manager: *"Give me a mentor-safe progress update for My App."*
+- **Or run in terminal:**
+  ```bash
+  # Before closing a long chat, jot down a lesson you never want to repeat
+  python3 scripts/remember.py \
+    --topic "deploy-gate" \
+    --memory-type procedural \
+    --emotion caution \
+    --valence -1 \
+    --intensity 5 \
+    --summary "Checked staging first before updating live site" \
+    --why "Protects customers and saves my evening from hotfixes" \
+    --rule "Always check staging before touching live"
 
-# After /compact or the next morning, wake up with your subconscious memory
-python3 scripts/recall.py --boot
+  # After /compact or the next morning, wake up with your subconscious memory
+  python3 scripts/recall.py --boot
 
-# Need to send a clean update to a mentor or lead?
-python3 scripts/projects.py mentor-brief --slug "my-app"
-```
+  # Need to send a clean update to a mentor or lead?
+  python3 scripts/projects.py mentor-brief --slug "my-app"
+  ```
