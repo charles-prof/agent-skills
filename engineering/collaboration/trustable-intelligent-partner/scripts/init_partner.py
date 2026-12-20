@@ -105,12 +105,56 @@ def check_dependencies(project_root: Path) -> dict[str, dict[str, str | bool]]:
 
 
 def init_local_db(project_dir: str | None) -> Path:
-    """Create local episodes.db and episodes/ folder."""
+    """Create or migrate local episodes.db and episodes/ folder."""
     mem_dir = get_local_memory_dir(project_dir)
     (mem_dir / "episodes").mkdir(parents=True, exist_ok=True)
     db_path = get_local_db_path(project_dir)
     with connect_sqlite(db_path) as conn:
         conn.executescript(LOCAL_SCHEMA)
+        for trig in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'episodes'"
+        ).fetchall():
+            conn.execute(f"DROP TRIGGER IF EXISTS {trig['name']}")
+        fts_cols = {row["name"] for row in conn.execute("PRAGMA table_info(episodes_fts)").fetchall()}
+        if "memory_type" not in fts_cols or "guardrail" not in fts_cols:
+            conn.execute("DROP TABLE IF EXISTS episodes_fts")
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(episodes)").fetchall()}
+        if "memory_type" not in cols:
+            conn.execute("ALTER TABLE episodes ADD COLUMN memory_type TEXT NOT NULL DEFAULT 'episodic'")
+        if "guardrail" not in cols:
+            conn.execute("ALTER TABLE episodes ADD COLUMN guardrail TEXT DEFAULT ''")
+            if "decision_or_rule" in cols:
+                conn.execute("UPDATE episodes SET guardrail = COALESCE(decision_or_rule, '')")
+        if "decision_or_rule" in cols:
+            conn.execute("ALTER TABLE episodes DROP COLUMN decision_or_rule")
+        if "supersedes_id" not in cols:
+            conn.execute("ALTER TABLE episodes ADD COLUMN supersedes_id TEXT DEFAULT NULL")
+            if "superseded_by" in cols:
+                conn.execute("UPDATE episodes SET supersedes_id = superseded_by")
+        if "superseded_by" in cols:
+            conn.execute("ALTER TABLE episodes DROP COLUMN superseded_by")
+        fts_cols = {row["name"] for row in conn.execute("PRAGMA table_info(episodes_fts)").fetchall()}
+        if "memory_type" not in fts_cols or "guardrail" not in fts_cols:
+            conn.execute("DROP TABLE IF EXISTS episodes_fts")
+            conn.execute(
+                """
+                CREATE VIRTUAL TABLE episodes_fts USING fts5(
+                    id UNINDEXED,
+                    topic,
+                    memory_type,
+                    emotion,
+                    summary,
+                    why_it_mattered,
+                    guardrail
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO episodes_fts (id, topic, memory_type, emotion, summary, why_it_mattered, guardrail)
+                SELECT id, topic, memory_type, emotion, summary, why_it_mattered, guardrail FROM episodes
+                """
+            )
     return db_path
 
 
