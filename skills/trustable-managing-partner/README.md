@@ -56,3 +56,15 @@ Open **`storage.html`** (via the **Open Storage Analysis →** button on `dashbo
 - **Lightroom-style workflow:** `K` Keep, `X` Trash, `←`/`→` Navigate, `Space` Side-by-Side Loupe Modal.
 - **Dual restrained palettes:** Neutral Darkroom Slate (dark) and Warm Paper / Stone (light).
 - **Quarantine safety:** selected files move to `~/.agents/managing-partner/trash/<timestamp>/` with a `manifest.json` (never instant permanent delete).
+
+---
+
+## Join the Mission
+
+**Build AI partners people can actually trust.**
+
+We warmly welcome fellow developers, curious tinkerers, and open-source contributors to join our crew. Help us shape local-first memory, honest agent guardrails, and calm workspace tools — with zero cloud lock-in and zero silent magic.
+
+- **[Developer Onboarding →](./DEVELOPER_GUIDE.md)**
+- **[User Guide →](./USER_GUIDE.md)**
+- **[GitHub Repository →](https://github.com/charles-prof/agent-skills)**
