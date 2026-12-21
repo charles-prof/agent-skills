@@ -14,16 +14,43 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import subprocess
 import sys
 import uuid
+from collections import Counter, deque
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import SHARE_TIERS, connect_sqlite, ensure_no_secrets, get_global_db_path
+
+PRESCRIBED_ENTITY_TYPES = (
+    "Project",
+    "Milestone",
+    "Reward",
+    "Person",
+    "Skill",
+    "Risk",
+    "Agent",
+)
+
+GRAPH_BACKENDS = (
+    "local_hybrid_sqlite",
+    "graphiti_neo4j",
+    "graphiti_falkordb",
+    "postgres_pgvector",
+)
+
+ONTOLOGY_MODES = (
+    "prescribed_plus_hitl",
+    "open",
+    "strict_prescribed",
+)
+
+TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 GRAPH_SCHEMA = """
 CREATE TABLE IF NOT EXISTS temporal_triplets (
@@ -35,12 +62,42 @@ CREATE TABLE IF NOT EXISTS temporal_triplets (
     valid_to TEXT DEFAULT NULL,
     source_id TEXT NOT NULL,
     share_tier TEXT NOT NULL DEFAULT 'private' CHECK (share_tier IN ('private', 'mentor-safe')),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    context_note TEXT NOT NULL DEFAULT '',
+    subject_type TEXT NOT NULL DEFAULT '',
+    object_type TEXT NOT NULL DEFAULT '',
+    embedding_json TEXT NOT NULL DEFAULT '{}',
+    superseded_by TEXT DEFAULT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_triplets_subject ON temporal_triplets(subject);
 CREATE INDEX IF NOT EXISTS idx_triplets_predicate ON temporal_triplets(predicate);
 CREATE INDEX IF NOT EXISTS idx_triplets_valid ON temporal_triplets(valid_from, valid_to);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS temporal_triplets_fts USING fts5(
+    id UNINDEXED,
+    subject,
+    predicate,
+    object,
+    context_note
+);
+
+CREATE TABLE IF NOT EXISTS ontology_candidates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK (kind IN ('entity_type', 'predicate')),
+    name TEXT NOT NULL,
+    sample_triplet_id TEXT DEFAULT NULL,
+    status TEXT NOT NULL DEFAULT 'pending_approval' CHECK (status IN ('pending_approval', 'approved', 'rejected')),
+    created_at TEXT NOT NULL,
+    approved_at TEXT DEFAULT NULL,
+    UNIQUE(kind, name)
+);
+
+CREATE TABLE IF NOT EXISTS partner_preferences (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
@@ -54,10 +111,71 @@ def today_iso() -> str:
     return date.today().isoformat()
 
 
+def _compute_vector(text: str) -> dict[str, float]:
+    """Compute a normalized term-frequency vector using pure Python stdlib."""
+    tokens = TOKEN_RE.findall((text or "").lower())
+    if not tokens:
+        return {}
+    counts = Counter(tokens)
+    norm = math.sqrt(sum(c * c for c in counts.values()))
+    if norm == 0:
+        return {}
+    return {tok: round(c / norm, 6) for tok, c in counts.items()}
+
+
+def _cosine_sim(v1: dict[str, float], v2: dict[str, float]) -> float:
+    if not v1 or not v2:
+        return 0.0
+    if len(v1) > len(v2):
+        v1, v2 = v2, v1
+    return sum(val * v2.get(tok, 0.0) for tok, val in v1.items())
+
+
+def _get_pref(conn, key: str, default: str) -> str:
+    row = conn.execute("SELECT value FROM partner_preferences WHERE key = ?", (key,)).fetchone()
+    return str(row["value"]) if row else default
+
+
+def _queue_ontology_candidate(conn, kind: str, name: str, triplet_id: str) -> None:
+    clean = (name or "").strip()
+    if not clean:
+        return
+    if kind == "entity_type" and clean in PRESCRIBED_ENTITY_TYPES:
+        return
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO ontology_candidates (kind, name, sample_triplet_id, status, created_at)
+        VALUES (?, ?, ?, 'pending_approval', ?)
+        """,
+        (kind, clean, triplet_id, utc_now()),
+    )
+
+
 def init_graph(db_path: Path | None = None) -> Path:
     path = db_path or get_global_db_path()
     with connect_sqlite(path) as conn:
         conn.executescript(GRAPH_SCHEMA)
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(temporal_triplets)").fetchall()}
+        migrations = [
+            ("context_note", "ALTER TABLE temporal_triplets ADD COLUMN context_note TEXT NOT NULL DEFAULT ''"),
+            ("subject_type", "ALTER TABLE temporal_triplets ADD COLUMN subject_type TEXT NOT NULL DEFAULT ''"),
+            ("object_type", "ALTER TABLE temporal_triplets ADD COLUMN object_type TEXT NOT NULL DEFAULT ''"),
+            ("embedding_json", "ALTER TABLE temporal_triplets ADD COLUMN embedding_json TEXT NOT NULL DEFAULT '{}'"),
+            ("superseded_by", "ALTER TABLE temporal_triplets ADD COLUMN superseded_by TEXT DEFAULT NULL"),
+        ]
+        for col, sql in migrations:
+            if col not in cols:
+                conn.execute(sql)
+        # Ensure defaults for configurable preferences
+        now = utc_now()
+        conn.execute(
+            "INSERT OR IGNORE INTO partner_preferences (key, value, updated_at) VALUES ('graph_backend', 'local_hybrid_sqlite', ?)",
+            (now,),
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO partner_preferences (key, value, updated_at) VALUES ('ontology_mode', 'prescribed_plus_hitl', ?)",
+            (now,),
+        )
     return path
 
 
@@ -99,17 +217,31 @@ def cmd_init(args: argparse.Namespace) -> None:
 
 
 def cmd_add(args: argparse.Namespace) -> None:
-    ensure_no_secrets(args.subject, args.predicate, args.object, args.source_id)
+    context_note = getattr(args, "context_note", "") or ""
+    subject_type = getattr(args, "subject_type", "") or ""
+    object_type = getattr(args, "object_type", "") or ""
+    ensure_no_secrets(args.subject, args.predicate, args.object, args.source_id, context_note)
     if not args.source_id.strip():
         raise ValueError("source_id is required for every temporal triplet.")
     db_path = init_graph()
     tid = f"tr_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    emb_text = f"{args.subject} {args.predicate} {args.object} {context_note}"
+    emb_json = json.dumps(_compute_vector(emb_text))
     with connect_sqlite(db_path) as conn:
+        ontology_mode = _get_pref(conn, "ontology_mode", "prescribed_plus_hitl")
+        if ontology_mode == "strict_prescribed":
+            for etype in (subject_type, object_type):
+                if etype and etype not in PRESCRIBED_ENTITY_TYPES:
+                    raise ValueError(
+                        f"Entity type '{etype}' rejected by strict_prescribed ontology. "
+                        f"Allowed: {', '.join(PRESCRIBED_ENTITY_TYPES)}"
+                    )
         conn.execute(
             """
             INSERT INTO temporal_triplets
-                (id, subject, predicate, object, valid_from, valid_to, source_id, share_tier, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (id, subject, predicate, object, valid_from, valid_to, source_id, share_tier,
+                 created_at, context_note, subject_type, object_type, embedding_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 tid,
@@ -121,8 +253,21 @@ def cmd_add(args: argparse.Namespace) -> None:
                 args.source_id.strip(),
                 args.share_tier,
                 utc_now(),
+                context_note,
+                subject_type,
+                object_type,
+                emb_json,
             ),
         )
+        conn.execute(
+            "INSERT INTO temporal_triplets_fts (id, subject, predicate, object, context_note) VALUES (?, ?, ?, ?, ?)",
+            (tid, args.subject, args.predicate, args.object, context_note),
+        )
+        if ontology_mode == "prescribed_plus_hitl":
+            if subject_type:
+                _queue_ontology_candidate(conn, "entity_type", subject_type, tid)
+            if object_type:
+                _queue_ontology_candidate(conn, "entity_type", object_type, tid)
     print(
         f"Added {tid}: ({args.subject}) -[{args.predicate}]-> ({args.object}) "
         f"[valid_from={args.valid_from or today_iso()}, valid_to={args.valid_to or 'open'}]"
@@ -303,22 +448,196 @@ def cmd_analyze(args: argparse.Namespace) -> None:
         print(f"         -> {f['suggestion']}")
 
 
+def cmd_hybrid_search(args: argparse.Namespace) -> None:
+    """Hybrid RRF search: FTS5 keyword + local cosine similarity + bounded BFS graph traversal."""
+    db_path = init_graph()
+    as_of = args.at or today_iso()
+    query_text = args.query.strip()
+    if not query_text:
+        raise ValueError("query must not be empty.")
+    q_vec = _compute_vector(query_text)
+    k = 60.0
+
+    with connect_sqlite(db_path) as conn:
+        all_rows = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT * FROM temporal_triplets
+                WHERE valid_from <= ? AND (valid_to IS NULL OR valid_to >= ?)
+                """,
+                (as_of, as_of),
+            ).fetchall()
+        ]
+        by_id = {r["id"]: r for r in all_rows}
+
+        # 1. FTS5 keyword ranking
+        fts_ranks: dict[str, int] = {}
+        tokens = TOKEN_RE.findall(query_text.lower())
+        if tokens:
+            fts_query = " OR ".join(f"{t}*" for t in tokens[:8])
+            try:
+                fts_rows = conn.execute(
+                    "SELECT id FROM temporal_triplets_fts WHERE temporal_triplets_fts MATCH ? LIMIT 50",
+                    (fts_query,),
+                ).fetchall()
+                for idx, row in enumerate(fts_rows):
+                    if row["id"] in by_id:
+                        fts_ranks[row["id"]] = idx + 1
+            except Exception:
+                pass
+
+        # 2. Local semantic cosine-similarity ranking
+        sem_scores: list[tuple[str, float]] = []
+        for r in all_rows:
+            emb_raw = r.get("embedding_json") or "{}"
+            try:
+                vec = json.loads(emb_raw) if emb_raw and emb_raw != "{}" else {}
+            except json.JSONDecodeError:
+                vec = {}
+            if not vec:
+                vec = _compute_vector(f"{r['subject']} {r['predicate']} {r['object']} {r.get('context_note', '')}")
+            sim = _cosine_sim(q_vec, vec)
+            if sim > 0:
+                sem_scores.append((r["id"], sim))
+        sem_scores.sort(key=lambda item: item[1], reverse=True)
+        sem_ranks = {tid: idx + 1 for idx, (tid, _) in enumerate(sem_scores)}
+
+        # 3. Bounded BFS graph traversal (depth <= args.depth) from top seed entities
+        seed_ids = list(dict.fromkeys(list(fts_ranks.keys())[:3] + [tid for tid, _ in sem_scores[:3]]))
+        adj: dict[str, list[tuple[str, str]]] = {}
+        for r in all_rows:
+            adj.setdefault(r["subject"], []).append((r["object"], r["id"]))
+            adj.setdefault(r["object"], []).append((r["subject"], r["id"]))
+
+        hop_map: dict[str, int] = {}
+        queue: deque[tuple[str, int]] = deque()
+        for sid in seed_ids:
+            hop_map[sid] = 0
+            sr = by_id[sid]
+            queue.append((sr["subject"], 0))
+            queue.append((sr["object"], 0))
+
+        visited_nodes: set[str] = set()
+        while queue:
+            node, depth = queue.popleft()
+            if node in visited_nodes or depth >= args.depth:
+                continue
+            visited_nodes.add(node)
+            for neighbor, tid in adj.get(node, []):
+                next_hop = depth + 1
+                if tid not in hop_map or next_hop < hop_map[tid]:
+                    hop_map[tid] = next_hop
+                if neighbor not in visited_nodes and next_hop < args.depth:
+                    queue.append((neighbor, next_hop))
+
+        # 4. Reciprocal Rank Fusion (RRF)
+        scored: list[dict] = []
+        candidate_ids = set(fts_ranks) | set(sem_ranks) | set(hop_map)
+        for tid in candidate_ids:
+            score = 0.0
+            if tid in fts_ranks:
+                score += 1.0 / (k + fts_ranks[tid])
+            if tid in sem_ranks:
+                score += 1.0 / (k + sem_ranks[tid])
+            if tid in hop_map:
+                score += 1.0 / (k + 1 + hop_map[tid] * 5)
+            r = by_id[tid]
+            scored.append({
+                "id": tid,
+                "score": round(score, 6),
+                "hop": hop_map.get(tid),
+                "subject": r["subject"],
+                "predicate": r["predicate"],
+                "object": r["object"],
+                "valid_from": r["valid_from"],
+                "valid_to": r["valid_to"],
+                "source_id": r["source_id"],
+                "share_tier": r["share_tier"],
+            })
+        scored.sort(key=lambda item: item["score"], reverse=True)
+        top = scored[: args.limit]
+
+    if args.json:
+        print(json.dumps({"query": query_text, "as_of": as_of, "results": top}, indent=2))
+        return
+    if not top:
+        print(f"No hybrid matches for '{query_text}' as of {as_of}.")
+        return
+    for item in top:
+        hop_label = f"hop={item['hop']}" if item["hop"] is not None else "hop=-"
+        print(
+            f"• [{item['id']}] score={item['score']} ({hop_label}) "
+            f"({item['subject']}) -[{item['predicate']}]-> ({item['object']}) "
+            f"| source={item['source_id']}"
+        )
+
+
+def cmd_ontology_list(args: argparse.Namespace) -> None:
+    db_path = init_graph()
+    with connect_sqlite(db_path) as conn:
+        rows = [dict(r) for r in conn.execute("SELECT * FROM ontology_candidates ORDER BY id DESC").fetchall()]
+        mode = _get_pref(conn, "ontology_mode", "prescribed_plus_hitl")
+    if args.json:
+        print(json.dumps({"ontology_mode": mode, "prescribed": list(PRESCRIBED_ENTITY_TYPES), "candidates": rows}, indent=2))
+        return
+    print(f"Ontology mode: {mode}")
+    print(f"Prescribed entity types: {', '.join(PRESCRIBED_ENTITY_TYPES)}")
+    if not rows:
+        print("No learned candidate types queued.")
+        return
+    for r in rows:
+        print(f"  [{r['id']}] {r['kind']}: {r['name']} — {r['status']} (sample: {r['sample_triplet_id']})")
+
+
+def cmd_ontology_approve(args: argparse.Namespace) -> None:
+    db_path = init_graph()
+    with connect_sqlite(db_path) as conn:
+        cur = conn.execute(
+            "UPDATE ontology_candidates SET status = 'approved', approved_at = ? WHERE id = ?",
+            (utc_now(), args.id),
+        )
+    if cur.rowcount == 0:
+        print(f"ERROR: Ontology candidate #{args.id} not found.", file=sys.stderr)
+        sys.exit(1)
+    print(f"Approved ontology candidate #{args.id}.")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Temporal Triplet Graph & Slippage Detector (v2 Step 2)")
+    parser = argparse.ArgumentParser(description="Temporal Context Graph & Slippage Detector (v3)")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_init = sub.add_parser("init", help="Create temporal_triplets table")
+    p_init = sub.add_parser("init", help="Create temporal_triplets, FTS5, ontology & preference tables")
     p_init.set_defaults(func=cmd_init)
 
     p_add = sub.add_parser("add", help="Add a temporal triplet")
     p_add.add_argument("--subject", required=True)
     p_add.add_argument("--predicate", required=True)
     p_add.add_argument("--object", required=True)
+    p_add.add_argument("--subject-type", default="")
+    p_add.add_argument("--object-type", default="")
+    p_add.add_argument("--context-note", default="")
     p_add.add_argument("--valid-from", default="")
     p_add.add_argument("--valid-to", default="")
     p_add.add_argument("--source-id", required=True)
     p_add.add_argument("--share-tier", default="private", choices=SHARE_TIERS)
     p_add.set_defaults(func=cmd_add)
+
+    p_hs = sub.add_parser("hybrid-search", help="Hybrid RRF search (FTS5 + local semantic + BFS graph)")
+    p_hs.add_argument("--query", required=True)
+    p_hs.add_argument("--at", default="")
+    p_hs.add_argument("--depth", type=int, default=2)
+    p_hs.add_argument("--limit", type=int, default=10)
+    p_hs.add_argument("--json", action="store_true")
+    p_hs.set_defaults(func=cmd_hybrid_search)
+
+    p_ol = sub.add_parser("ontology-list", help="List prescribed ontology and learned candidates")
+    p_ol.add_argument("--json", action="store_true")
+    p_ol.set_defaults(func=cmd_ontology_list)
+
+    p_oa = sub.add_parser("ontology-approve", help="Approve a learned ontology candidate by ID")
+    p_oa.add_argument("--id", type=int, required=True)
+    p_oa.set_defaults(func=cmd_ontology_approve)
 
     p_exp = sub.add_parser("expire", help="Close a triplet's validity window")
     p_exp.add_argument("--id", required=True)

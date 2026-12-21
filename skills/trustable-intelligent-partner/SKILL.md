@@ -67,12 +67,20 @@ python3 scripts/projects.py list
 python3 scripts/projects.py mentor-brief --slug "<slug>"
 ```
 
-## Strict Routing & v2 Governed Agent
+## Strict Routing & v3 Restrained Governed Agent
 
 When `/trustable-intelligent-partner` is invoked:
-1. Delegate strictly to the `trustable-intelligent-partner` custom agent (or follow its exact rules when operating as the active agent).
-2. Ensure its default fail-closed `agent_policies` allowlist exists in `~/.agents/partner/registry.db`:
+1. Delegate strictly to the **read-only** `trustable-intelligent-partner` custom agent (or follow its exact restraint rules when operating as the active agent).
+2. **Hard Restraint & Trusted Delegation Gate:** Refuse non-scoped/delegatable code edits or deploys by default, check `governed_brain.py check-delegation --target-agent <agent> --scope <scope>` before delegating, and remind the user to watch `/agents` for any write/security task.
+3. Ensure its default fail-closed `agent_policies` allowlist exists in `~/.agents/partner/registry.db`:
    ```bash
    python3 scripts/governed_brain.py policy-set --agent-id trustable-intelligent-partner --scopes "*" --share-tiers "private,mentor-safe" --skills "*"
    ```
-3. Use `scripts/temporal_graph.py analyze` before committing to new deadlines, and `scripts/dream_cycle.py synthesize` (dry-run by default) off the request path for conservative memory consolidation.
+4. **Hybrid Temporal Context Graph & HITL Ontology (configurable per user/infra):**
+   ```bash
+   python3 scripts/temporal_graph.py hybrid-search --query "<topic>" --depth 2
+   python3 scripts/temporal_graph.py ontology-list
+   python3 scripts/temporal_graph.py ontology-approve --id <id>
+   python3 scripts/temporal_graph.py analyze --window-days 3 --stale-days 5
+   ```
+5. Use `scripts/dream_cycle.py synthesize` (dry-run by default) off the request path for conservative memory consolidation.

@@ -79,6 +79,14 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_log_agent ON audit_log(agent_id);
+
+CREATE TABLE IF NOT EXISTS trusted_agents (
+    agent_name TEXT PRIMARY KEY,
+    trust_level TEXT NOT NULL CHECK (trust_level IN ('trusted', 'probation', 'blocked')),
+    allowed_scopes TEXT NOT NULL,
+    last_verified_at TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT ''
+);
 """
 
 
@@ -374,12 +382,151 @@ def cmd_audit(args: argparse.Namespace) -> None:
         )
 
 
+def cmd_trust_set(args: argparse.Namespace) -> None:
+    db_path = init_governance()
+    scopes = [s.strip() for s in args.scopes.split(",") if s.strip()]
+    if not scopes:
+        raise ValueError("scopes must have at least one entry.")
+    with connect_sqlite(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO trusted_agents (agent_name, trust_level, allowed_scopes, last_verified_at, notes)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(agent_name) DO UPDATE SET
+                trust_level = excluded.trust_level,
+                allowed_scopes = excluded.allowed_scopes,
+                last_verified_at = excluded.last_verified_at,
+                notes = excluded.notes
+            """,
+            (args.agent_name, args.trust_level, json.dumps(scopes), utc_now(), args.notes or ""),
+        )
+        _log_audit(
+            conn,
+            agent_id="trustable-intelligent-partner",
+            action="trust_set",
+            scope=",".join(scopes),
+            requested_skill=args.agent_name,
+            decision="allow" if args.trust_level == "trusted" else "deny",
+            reason=f"trust_level={args.trust_level}",
+        )
+    print(f"Trusted agent record updated: {args.agent_name} ({args.trust_level}, scopes={scopes})")
+
+
+def cmd_trust_list(args: argparse.Namespace) -> None:
+    db_path = init_governance()
+    with connect_sqlite(db_path) as conn:
+        rows = [dict(r) for r in conn.execute("SELECT * FROM trusted_agents ORDER BY agent_name").fetchall()]
+    if not rows:
+        print("No trusted agents registered.")
+        return
+    for r in rows:
+        print(
+            f"• {r['agent_name']} [{r['trust_level']}] "
+            f"scopes={r['allowed_scopes']} | verified={r['last_verified_at']}"
+        )
+
+
+def _classify_delegation_tier(scope: str) -> str:
+    """Classify delegation scope into safe git-reversible vs grave destructive/security (fail-closed)."""
+    s = scope.lower().strip()
+    grave_tokens = ("delete", "drop", "remove", "force", "deploy", "security", "prod", "secret", "credential", "key")
+    if any(tok in s for tok in grave_tokens):
+        return "GRAVE_DESTRUCTIVE_OR_SECURITY"
+    safe_prefixes = ("write:docs", "write:code", "review:code", "edit:docs", "edit:code", "read:", "test:")
+    if s.startswith(safe_prefixes):
+        return "SAFE_GIT_REVERSIBLE"
+    return "GRAVE_DESTRUCTIVE_OR_SECURITY"
+
+
+def cmd_check_delegation(args: argparse.Namespace) -> None:
+    """Fail-closed delegation gate with two-tier SCM risk classification."""
+    db_path = init_governance()
+    denied_reason = ""
+    tier = _classify_delegation_tier(args.scope)
+    is_sensitive = any(tok in args.scope.lower() for tok in ("write", "edit", "deploy", "security", "prod", "secret"))
+    with connect_sqlite(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM trusted_agents WHERE agent_name = ?",
+            (args.target_agent,),
+        ).fetchone()
+        if not row:
+            denied_reason = f"Unknown/unverified agent '{args.target_agent}' is blocked from delegation."
+        elif row["trust_level"] != "trusted":
+            denied_reason = f"Agent '{args.target_agent}' has trust_level='{row['trust_level']}' (must be 'trusted')."
+        else:
+            allowed_scopes = json.loads(row["allowed_scopes"])
+            if "*" not in allowed_scopes and args.scope not in allowed_scopes:
+                denied_reason = (
+                    f"Agent '{args.target_agent}' is not approved for scope '{args.scope}' "
+                    f"(allowed: {allowed_scopes})."
+                )
+        if denied_reason:
+            _log_audit(
+                conn,
+                agent_id=args.agent_id,
+                action="delegate",
+                scope=args.scope,
+                requested_skill=args.target_agent,
+                decision="deny",
+                reason=f"[{tier}] {denied_reason}",
+            )
+            conn.commit()
+            print(f"DENIED [{tier}]: {denied_reason}", file=sys.stderr)
+            if tier == "GRAVE_DESTRUCTIVE_OR_SECURITY":
+                print(
+                    "GRAVE WARNING: Destructive or security-sensitive scope requires fresh explicit "
+                    "human approval every single time.",
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    f"SCM ALLOWLIST OPTION (git-reversible only): "
+                    f"governed_brain.py trust-set --agent-name {args.target_agent} "
+                    f"--trust-level trusted --scopes {args.scope}",
+                    file=sys.stderr,
+                )
+            sys.exit(2)
+        _log_audit(
+            conn,
+            agent_id=args.agent_id,
+            action="delegate",
+            scope=args.scope,
+            requested_skill=args.target_agent,
+            decision="allow",
+            reason=f"[{tier}] delegated to trusted agent '{args.target_agent}'",
+        )
+    print(f"ALLOWED [{tier}]: Delegate '{args.scope}' -> '{args.target_agent}'")
+    if tier == "GRAVE_DESTRUCTIVE_OR_SECURITY":
+        print(
+            "GRAVE WARNING: Destructive or security-sensitive scope — confirm explicitly "
+            "with the user before executing and run /agents to observe."
+        )
+    elif is_sensitive:
+        print("WATCH NOTICE: Write task — run /agents to observe which agent is executing this.")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Governed Brain, Source Links & Audit Log (v2 Step 1)")
+    parser = argparse.ArgumentParser(description="Governed Brain, Source Links, Delegation & Audit Log (v3)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_init = sub.add_parser("init", help="Initialize governance tables in registry.db")
     p_init.set_defaults(func=cmd_init)
+
+    p_tset = sub.add_parser("trust-set", help="Register or update a trusted agent for delegation")
+    p_tset.add_argument("--agent-name", required=True)
+    p_tset.add_argument("--trust-level", required=True, choices=("trusted", "probation", "blocked"))
+    p_tset.add_argument("--scopes", required=True, help="Comma-separated scopes or '*'")
+    p_tset.add_argument("--notes", default="")
+    p_tset.set_defaults(func=cmd_trust_set)
+
+    p_tlist = sub.add_parser("trust-list", help="List trusted/blocked agents")
+    p_tlist.set_defaults(func=cmd_trust_list)
+
+    p_del = sub.add_parser("check-delegation", help="Fail-closed delegation check before invoking a subagent")
+    p_del.add_argument("--agent-id", default="trustable-intelligent-partner")
+    p_del.add_argument("--target-agent", required=True)
+    p_del.add_argument("--scope", required=True)
+    p_del.set_defaults(func=cmd_check_delegation)
 
     p_pset = sub.add_parser("policy-set", help="Set fail-closed allowlist for an agent")
     p_pset.add_argument("--agent-id", required=True)
