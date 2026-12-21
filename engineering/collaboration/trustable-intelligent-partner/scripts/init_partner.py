@@ -186,7 +186,7 @@ AGENT_TARGETS = {
     "opencode": Path.home() / ".config" / "opencode" / "agents" / "trustable-intelligent-partner",
 }
 
-DEFAULT_TOOLS = ["read_file", "write_file", "edit_file", "run_command", "search_web"]
+DEFAULT_TOOLS = ["read_file", "write_file", "edit_file", "run_command", "search_web", "invoke_subagent"]
 
 
 def detect_agent_hosts() -> list[str]:

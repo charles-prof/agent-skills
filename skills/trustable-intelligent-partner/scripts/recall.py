@@ -19,7 +19,14 @@ from common import (
 
 def print_project_anchor(project_dir: str | None) -> None:
     """Print the current project's approved motivation & timeline from global registry if present."""
-    global_db = get_global_db_path()
+    try:
+        global_db = get_global_db_path()
+    except (OSError, PermissionError):
+        print(
+            "Note: Couldn't open your global Partner notebook (~/.agents/partner) in this restricted environment. "
+            "Approve access to run outside the sandbox if you want project anchors loaded here."
+        )
+        return
     if not global_db.exists():
         return
     resolved = str(get_project_root(project_dir))
@@ -78,6 +85,14 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.boot:
+        try:
+            from user_profile import render_boot_block
+
+            profile_block = render_boot_block(args.project_dir)
+            if profile_block:
+                print(profile_block)
+        except Exception:
+            pass
         print_project_anchor(args.project_dir)
 
     local_db = get_local_db_path(args.project_dir)
