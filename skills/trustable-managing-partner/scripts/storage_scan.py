@@ -84,9 +84,14 @@ def record_reclaimed(gb: float, note: str, history_path: Path = HISTORY_PATH) ->
 RECLAIMABLE_DIRS = {
     "node_modules": "npm/node_modules",
     "vendor": "php/composer-vendor",
+    "dist": "build-dist",
+    "build": "build-output",
     ".cache": "cache",
     "__pycache__": "python-cache",
 }
+
+# WordPress core directories contain `js/dist/` assets that are NOT rebuildable artifacts.
+PROTECTED_CORE_DIRS = {"wp-includes", "wp-admin"}
 
 
 def human_size(num_bytes: int) -> str:
@@ -127,6 +132,8 @@ def scan_reclaimable_folders(root: Path, min_mb: int = 5) -> list[dict[str, obje
 
     for current_root, dirnames, _ in os.walk(root, followlinks=False):
         base = Path(current_root)
+        # Never descend into WordPress core directories (`wp-includes`, `wp-admin`).
+        dirnames[:] = [d for d in dirnames if d not in PROTECTED_CORE_DIRS]
         matched = [d for d in dirnames if d in RECLAIMABLE_DIRS]
         for folder in matched:
             folder_path = base / folder

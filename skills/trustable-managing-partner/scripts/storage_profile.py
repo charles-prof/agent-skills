@@ -65,6 +65,14 @@ def default_profile() -> dict[str, Any]:
         "traits": [],
         "dismissed_trait_ids": [],
         "confirmed_trait_ids": [],
+        "disputed_trait_ids": [],
+        "feedback_score": {
+            "accepted": 0,
+            "disputed": 0,
+            "accuracy_pct": None,
+            "strategy_state": "observing",
+        },
+        "strategy_recommendations": [],
     }
 
 
@@ -263,13 +271,68 @@ def infer_storage_profile(
     return profile
 
 
+def compute_feedback_score(profile: dict[str, Any]) -> dict[str, Any]:
+    """
+    Calculate the Accept vs Dispute accuracy score and trigger the re-strategize loop.
+
+    When users dispute inferred traits (e.g. `dominant-media-type` skewed by `dist/`
+    or `wp-includes/` noise), this helper lowers accuracy and emits actionable
+    scan-strategy recommendations instead of repeating noisy suggestions.
+    """
+    accepted = len(profile.get("confirmed_trait_ids", []))
+    disputed = len(profile.get("disputed_trait_ids", [])) + len(
+        set(profile.get("dismissed_trait_ids", [])) - set(profile.get("disputed_trait_ids", []))
+    )
+    total = accepted + disputed
+    accuracy_pct = round((accepted / total) * 100, 1) if total > 0 else None
+
+    if total == 0:
+        state = "observing"
+    elif accuracy_pct is not None and accuracy_pct >= 75.0:
+        state = "calibrated"
+    else:
+        state = "re_strategize"
+
+    disputed_ids = set(profile.get("disputed_trait_ids", [])) | set(profile.get("dismissed_trait_ids", []))
+    recommendations: list[str] = []
+    if "dominant-media-type" in disputed_ids:
+        recommendations.append(
+            "Exclude build/vendor folders (dist/, build/, wp-includes/) and focus scan on media folders."
+        )
+    if "frequent-duplicate-clusters" in disputed_ids:
+        recommendations.append(
+            "Switch from file-by-file duplicate curation to folder-level npkill-style sweeps."
+        )
+    if any(tid.startswith("clutter-hotspot") for tid in disputed_ids):
+        recommendations.append(
+            "Re-rank hotspot folders by user activity date and ignore intentionally organized archives."
+        )
+    if state == "re_strategize" and not recommendations:
+        recommendations.append(
+            "Lower confidence threshold and re-run a read-only scan with tighter skip rules."
+        )
+
+    score = {
+        "accepted": accepted,
+        "disputed": disputed,
+        "accuracy_pct": accuracy_pct,
+        "strategy_state": state,
+    }
+    profile["feedback_score"] = score
+    profile["strategy_recommendations"] = recommendations
+    return score
+
+
 def apply_profile_action(
     action: str,
     trait_id: str | None = None,
     path: Path = PROFILE_PATH,
 ) -> dict[str, Any]:
     """
-    Apply a user feedback action (`confirm`, `dismiss`, or `reset`) to the Storage Profile.
+    Apply a user feedback action (`accept`/`confirm`, `dispute`/`dismiss`, or `reset`).
+
+    Updates `feedback_score` and `strategy_recommendations` on every vote so the
+    re-strategize loop adapts the next scan automatically.
     """
     normalized = action.strip().lower()
     if normalized == "reset":
@@ -280,19 +343,24 @@ def apply_profile_action(
     profile = load_storage_profile(path)
     confirmed = set(profile.get("confirmed_trait_ids", []))
     dismissed = set(profile.get("dismissed_trait_ids", []))
+    disputed = set(profile.get("disputed_trait_ids", []))
 
-    if normalized == "confirm" and trait_id:
+    if normalized in ("confirm", "accept") and trait_id:
         confirmed.add(trait_id)
         dismissed.discard(trait_id)
+        disputed.discard(trait_id)
         for t in profile.get("traits", []):
             if t.get("id") == trait_id:
-                t["status"] = "confirmed"
-    elif normalized == "dismiss" and trait_id:
+                t["status"] = "accepted"
+    elif normalized in ("dismiss", "dispute") and trait_id:
         dismissed.add(trait_id)
+        disputed.add(trait_id)
         confirmed.discard(trait_id)
         profile["traits"] = [t for t in profile.get("traits", []) if t.get("id") != trait_id]
 
     profile["confirmed_trait_ids"] = sorted(confirmed)
     profile["dismissed_trait_ids"] = sorted(dismissed)
+    profile["disputed_trait_ids"] = sorted(disputed)
+    compute_feedback_score(profile)
     save_storage_profile(profile, path)
     return profile

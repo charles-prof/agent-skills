@@ -25,3 +25,17 @@ Welcome! If you're reading this, you care about making AI agents more honest, us
 - Add new OS/shell detection tips (Windows PowerShell, macOS zsh, Termux).
 - Improve plain-English UX copy or keyboard shortcuts in `storage.html`.
 - Add unit tests for edge cases in `storage_analyzer.py` or `user_profile.py`.
+
+## Local Storage Profile & Re-Strategize Loop (`v4 alpha`)
+
+`storage_profile.py` turns vague `Confirm / ×` chips into a measurable feedback loop:
+
+1. **Accept (`confirm`/`accept`)**: Marks an inferred habit as accurate.
+2. **Dispute (`dismiss`/`dispute`)**: Flags a noisy or inaccurate observation (for example, `dominant-media-type` skewed by `dist/` or `wp-includes/`).
+3. **Feedback Score**: `compute_feedback_score()` tracks `accepted`, `disputed`, `accuracy_pct`, and `strategy_state`:
+   - `observing` (`0` votes)
+   - `calibrated` (`>= 75%` accuracy)
+   - `re_strategize` (`< 75%` accuracy)
+4. **Re-Strategize Loop**: When traits are disputed, `strategy_recommendations` emits concrete scan adjustments (exclude `dist/`/`build/`/`wp-includes/`, switch to folder-level `npkill`-style sweeps, or re-rank clutter hotspots).
+
+Everything remains 100% local with `share_tier = "private"`.

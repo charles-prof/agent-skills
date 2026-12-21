@@ -64,6 +64,8 @@
       <button id="btn-reset-profile" type="button" class="text-xs text-stone-500 dark:text-slate-400 hover:text-stone-900 dark:hover:text-slate-100 underline cursor-pointer">Reset Profile</button>
     </div>
     <div id="profile-traits" class="flex flex-wrap gap-2"></div>
+    <div id="profile-score-bar" class="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-stone-600 dark:text-slate-300"></div>
+    <div id="profile-strategy-banner" class="hidden mt-2 rounded-xl border border-amber-300/70 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"></div>
   </section>
 
   <!-- Sub-view Tabs & Filters -->
@@ -165,22 +167,49 @@
 
   function renderProfile() {
     const host = document.getElementById('profile-traits');
-    const traits = (state.analysis.profile && state.analysis.profile.traits) || [];
+    const scoreBar = document.getElementById('profile-score-bar');
+    const banner = document.getElementById('profile-strategy-banner');
+    const profile = state.analysis.profile || {};
+    const traits = profile.traits || [];
+    const score = profile.feedback_score || {};
+    const recs = profile.strategy_recommendations || [];
+
     if (!traits.length) {
       host.innerHTML = '<span class="text-xs text-stone-500 dark:text-slate-400">Run a scan to learn your local clutter habits (stays strictly on this machine).</span>';
-      return;
+    } else {
+      host.innerHTML = traits.map(t => `
+        <div class="inline-flex items-center gap-2 rounded-xl border border-stone-200 dark:border-slate-700 bg-stone-50 dark:bg-slate-950 px-3 py-1.5 text-xs">
+          <span class="font-medium text-stone-800 dark:text-slate-200">${t.label}</span>
+          <span class="text-stone-500 dark:text-slate-400">${t.detail}</span>
+          ${(t.status === 'confirmed' || t.status === 'accepted')
+            ? '<span class="text-emerald-700 dark:text-emerald-400 font-semibold">Accepted</span>'
+            : `<button type="button" data-profile-action="accept" data-trait="${t.id}" class="text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer" title="Save this habit to your local profile (no files touched)">Accept</button>`
+          }
+          <button type="button" data-profile-action="dispute" data-trait="${t.id}" class="text-rose-600 dark:text-rose-400 hover:underline cursor-pointer" title="Mark this pattern inaccurate to re-strategize the next scan">Dispute</button>
+        </div>
+      `).join('');
     }
-    host.innerHTML = traits.map(t => `
-      <div class="inline-flex items-center gap-2 rounded-xl border border-stone-200 dark:border-slate-700 bg-stone-50 dark:bg-slate-950 px-3 py-1.5 text-xs">
-        <span class="font-medium text-stone-800 dark:text-slate-200">${t.label}</span>
-        <span class="text-stone-500 dark:text-slate-400">${t.detail}</span>
-        ${t.status === 'confirmed'
-          ? '<span class="text-emerald-700 dark:text-emerald-400 font-semibold">Confirmed</span>'
-          : `<button type="button" data-profile-action="confirm" data-trait="${t.id}" class="text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer">Confirm</button>`
-        }
-        <button type="button" data-profile-action="dismiss" data-trait="${t.id}" class="text-stone-400 hover:text-rose-600 cursor-pointer" title="Dismiss">&times;</button>
-      </div>
-    `).join('');
+
+    if (score.accuracy_pct !== null && score.accuracy_pct !== undefined) {
+      const badgeCls = score.strategy_state === 'calibrated'
+        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+        : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300';
+      scoreBar.innerHTML = `
+        <span class="px-2 py-0.5 rounded-full font-semibold ${badgeCls}">Accuracy: ${score.accuracy_pct}%</span>
+        <span>${score.accepted || 0} accepted &middot; ${score.disputed || 0} disputed</span>
+        <span class="text-stone-400">&middot; State: ${score.strategy_state || 'observing'}</span>
+      `;
+    } else {
+      scoreBar.innerHTML = '<span class="text-stone-400">Accept or Dispute observations to calibrate scan accuracy (no files are ever modified here).</span>';
+    }
+
+    if (recs.length) {
+      banner.classList.remove('hidden');
+      banner.innerHTML = `<strong>Re-strategize recommendation:</strong> ${recs.join(' ')}`;
+    } else {
+      banner.classList.add('hidden');
+      banner.innerHTML = '';
+    }
   }
 
   function renderDuplicates() {

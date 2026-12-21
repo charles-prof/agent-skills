@@ -45,6 +45,9 @@ def format_bytes(size: int | float) -> str:
         num /= 1024.0
     return f"{num:.1f} TB"
 
+# Skip rebuildable build/dependency artifacts (handled by folder-level npkill sweeps)
+# and WordPress core directories (`wp-includes`, `wp-admin`) so Duplicate Curation
+# only surfaces real user files and never risks breaking WP core `js/dist/` assets.
 DEFAULT_SKIP_DIRS = {
     "node_modules",
     ".git",
@@ -54,6 +57,12 @@ DEFAULT_SKIP_DIRS = {
     "__pycache__",
     ".next",
     ".cache",
+    "dist",
+    "build",
+    "out",
+    "coverage",
+    "wp-includes",
+    "wp-admin",
 }
 
 MEDIA_EXTENSIONS = {

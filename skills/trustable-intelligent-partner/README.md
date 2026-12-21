@@ -34,22 +34,6 @@ flowchart LR
 
 ---
 
-## Why It Says "No" Sometimes
-
-Picture a Friday evening. You're trying to wrap up one small fix so you can finally close your laptop and have dinner. An over-eager AI jumps in, edits five files you didn't ask it to touch, and now your dinner is cold.
-
-v3 stops that from happening.
-
-- **It keeps its hands off your work unless you ask.** Need a quick check or a plan? It reads, thinks, and tells you what it sees. Need actual changes made? It writes down the exact steps and points you to the right specialist instead of improvising.
-- **It won't hand your keys to a stranger.** Before passing a job to another helper, it checks your approved list. If someone isn't on it, the door stays shut. If they are about to change real files, it nudges you to watch them work with `/agents`.
-- **Easy for everyday work, strict for scary stuff.** Updating a doc or fixing code in a tracked project? One quick yes adds your helper and keeps you moving—because anything tracked can be undone. Deleting files, going live, or touching secrets? It stops cold with a clear warning and asks you again every single time.
-- **It notices when two promises collide.** Say you promised a client website by Friday, and a friend's launch breaks on Wednesday. Instead of pretending you have 40 hours in a day, it warns you what's about to slip so you can move one date while you still have room to breathe.
-- **It keeps receipts.** Every note remembers *where* it came from and *when* it was true. If a plan changes next month, the old version stays in the drawer so you can always trace why you changed your mind.
-- **It cleans up quietly in the background.** Five scattered notes from a busy week turn into one short takeaway. Nothing gets thrown away, and lessons you pinned stay right where you put them.
-- **It asks before making up new labels.** Run into a new kind of problem it hasn't seen before—like a surprise outage risking your weekend? It parks the idea and waits for your okay before adding it to your notebook.
-
----
-
 ## A Simple Everyday Example
 
 Imagine keeping a small pocket notebook on your desk.
@@ -126,3 +110,17 @@ Whether you prefer running terminal commands or just talking to your AI in plain
   # Need to send a clean update to a mentor or lead?
   python3 scripts/projects.py mentor-brief --slug "my-app"
   ```
+
+
+---
+
+## Two Ways to Read: Quick Scan vs. Quick Sensing
+
+Your brain doesn't want the same format for every moment. Ask your partner for whichever mode fits your head right now:
+
+| Mode | Ask For | Format | Best When |
+| :--- | :--- | :--- | :--- |
+| **Quick Scan** | *"Show this in bullet points"* | Concise bullet list | **Nothing is left unread or missed** — check every item fast. |
+| **Quick Sensing** | *"Show this visually"* | ASCII dependency graph, Eisenhower matrix, or timeline | **Sensing the reality through facts** — spot bottlenecks, deadlines, and trade-offs at a glance. |
+
+Both modes read from the same verified facts—they just present them for the cognitive job you need right now.
