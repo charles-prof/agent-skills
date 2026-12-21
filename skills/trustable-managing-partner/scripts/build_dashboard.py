@@ -20,9 +20,11 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from projects_db import list_milestones, list_projects
+from storage_analyzer import load_storage_analysis
 from storage_scan import LATEST_SCAN_PATH, MANAGING_DIR, load_reclaimed_summary
 
 DASHBOARD_PATH = MANAGING_DIR / "dashboard.html"
+STORAGE_PAGE_PATH = MANAGING_DIR / "storage.html"
 PROJECTS_OUT_DIR = MANAGING_DIR / "projects"
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 
@@ -546,6 +548,14 @@ def generate_dashboard() -> tuple[Path, int]:
         graph_payload_json=json.dumps(graph_payload),
     )
     DASHBOARD_PATH.write_text(overview_html, encoding="utf-8")
+
+    storage_tpl = env.get_template("storage.html")
+    analysis_data = load_storage_analysis()
+    storage_html = storage_tpl.render(
+        analysis=analysis_data,
+        analysis_json=json.dumps(analysis_data),
+    )
+    STORAGE_PAGE_PATH.write_text(storage_html, encoding="utf-8")
 
     for p in projects:
         slug = str(p["slug"])

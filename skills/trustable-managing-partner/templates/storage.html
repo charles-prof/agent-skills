@@ -1,0 +1,473 @@
+{% extends "base.html" %}
+{% block title %}Storage Analysis — Trustable Managing Partner{% endblock %}
+
+{% block content %}
+<div class="space-y-5">
+  <!-- Header & Scan Controls -->
+  <section class="rounded-2xl border border-stone-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm">
+    <div class="flex flex-wrap items-start justify-between gap-4">
+      <div>
+        <div class="flex items-center gap-2 text-xs text-stone-500 dark:text-slate-400 mb-1">
+          <a href="dashboard.html" class="hover:underline">&larr; Overview</a>
+          <span>&middot;</span>
+          <span id="os-badge" class="px-2 py-0.5 rounded-full bg-stone-100 dark:bg-slate-800 text-stone-700 dark:text-slate-300 font-medium">{{ analysis.os.os_label }}</span>
+        </div>
+        <h1 class="text-xl font-semibold tracking-tight text-stone-900 dark:text-slate-100">Storage Analysis</h1>
+        <p class="text-sm text-stone-500 dark:text-slate-400 mt-0.5">
+          Review exact duplicate media, huge files, and folder size distribution. Last scan:
+          <span id="scan-timestamp">{{ analysis.scanned_at }}</span>
+        </p>
+        {% if analysis.os.note %}
+        <p class="text-xs text-amber-700 dark:text-amber-300 mt-2 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-lg px-3 py-1.5">{{ analysis.os.note }}</p>
+        {% endif %}
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btn-run-scan" type="button"
+          class="px-3.5 py-2 rounded-xl text-xs font-semibold border border-stone-300 dark:border-slate-700 bg-stone-100 dark:bg-slate-800 text-stone-800 dark:text-slate-100 hover:bg-stone-200 dark:hover:bg-slate-700 cursor-pointer transition">
+          Scan Roots
+        </button>
+        <button id="btn-move-trash" type="button" disabled
+          class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-rose-700 text-white hover:bg-rose-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition">
+          Move Selected to Trash (<span id="trash-count">0</span>)
+        </button>
+      </div>
+    </div>
+
+    <!-- Summary Strip -->
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-4">
+      <div class="rounded-xl border border-stone-200 dark:border-slate-800 bg-stone-50 dark:bg-slate-950/70 p-3">
+        <p class="text-[11px] uppercase tracking-wider text-stone-500 dark:text-slate-400">Files Indexed</p>
+        <p id="stat-files" class="text-lg font-semibold mt-0.5">{{ analysis.total_files }}</p>
+      </div>
+      <div class="rounded-xl border border-stone-200 dark:border-slate-800 bg-stone-50 dark:bg-slate-950/70 p-3">
+        <p class="text-[11px] uppercase tracking-wider text-stone-500 dark:text-slate-400">Duplicate Groups</p>
+        <p id="stat-dups" class="text-lg font-semibold mt-0.5">{{ analysis.duplicate_group_count }}</p>
+      </div>
+      <div class="rounded-xl border border-stone-200 dark:border-slate-800 bg-stone-50 dark:bg-slate-950/70 p-3">
+        <p class="text-[11px] uppercase tracking-wider text-stone-500 dark:text-slate-400">Reclaimable Waste</p>
+        <p id="stat-reclaim" class="text-lg font-semibold mt-0.5 text-emerald-700 dark:text-emerald-400">{{ analysis.duplicate_reclaimable_human }}</p>
+      </div>
+      <div class="rounded-xl border border-stone-200 dark:border-slate-800 bg-stone-50 dark:bg-slate-950/70 p-3">
+        <p class="text-[11px] uppercase tracking-wider text-stone-500 dark:text-slate-400">Keyboard Shortcuts</p>
+        <p class="text-xs text-stone-600 dark:text-slate-300 mt-1"><kbd class="px-1.5 py-0.5 rounded bg-stone-200 dark:bg-slate-800">K</kbd> Keep &middot; <kbd class="px-1.5 py-0.5 rounded bg-stone-200 dark:bg-slate-800">X</kbd> Trash &middot; <kbd class="px-1.5 py-0.5 rounded bg-stone-200 dark:bg-slate-800">Space</kbd> Loupe</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Local Storage Profile (Private) -->
+  <section id="profile-panel" class="rounded-2xl border border-stone-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+      <div>
+        <h2 class="text-sm font-semibold text-stone-900 dark:text-slate-100">Your Storage Profile <span class="text-[11px] font-normal text-stone-500 dark:text-slate-400">(100% local &middot; private metadata only)</span></h2>
+      </div>
+      <button id="btn-reset-profile" type="button" class="text-xs text-stone-500 dark:text-slate-400 hover:text-stone-900 dark:hover:text-slate-100 underline cursor-pointer">Reset Profile</button>
+    </div>
+    <div id="profile-traits" class="flex flex-wrap gap-2"></div>
+  </section>
+
+  <!-- Sub-view Tabs & Filters -->
+  <section class="rounded-2xl border border-stone-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 dark:border-slate-800 pb-3 mb-4">
+      <div class="flex items-center gap-1.5" role="tablist">
+        <button type="button" data-tab="duplicates" class="sa-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-stone-900 text-white dark:bg-slate-100 dark:text-slate-950 cursor-pointer">Duplicates</button>
+        <button type="button" data-tab="huge" class="sa-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold text-stone-600 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800 cursor-pointer">Huge Files</button>
+        <button type="button" data-tab="tree" class="sa-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold text-stone-600 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800 cursor-pointer">Folder Tree</button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="flex items-center gap-1">
+          <button type="button" data-media="all" class="media-chip px-2.5 py-1 rounded-full text-[11px] font-medium bg-emerald-700/15 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300 cursor-pointer">All</button>
+          <button type="button" data-media="image" class="media-chip px-2.5 py-1 rounded-full text-[11px] font-medium text-stone-600 dark:text-slate-400 hover:bg-stone-100 dark:hover:bg-slate-800 cursor-pointer">Images</button>
+          <button type="button" data-media="video" class="media-chip px-2.5 py-1 rounded-full text-[11px] font-medium text-stone-600 dark:text-slate-400 hover:bg-stone-100 dark:hover:bg-slate-800 cursor-pointer">Videos</button>
+          <button type="button" data-media="other" class="media-chip px-2.5 py-1 rounded-full text-[11px] font-medium text-stone-600 dark:text-slate-400 hover:bg-stone-100 dark:hover:bg-slate-800 cursor-pointer">Other</button>
+        </div>
+        <select id="size-threshold" class="px-2.5 py-1 rounded-lg border border-stone-300 dark:border-slate-700 bg-stone-50 dark:bg-slate-950 text-xs">
+          <option value="0">Any size</option>
+          <option value="10485760">&gt; 10 MB</option>
+          <option value="52428800">&gt; 50 MB</option>
+          <option value="104857600">&gt; 100 MB</option>
+        </select>
+      </div>
+    </div>
+
+    <div id="sa-status" class="hidden mb-3 rounded-xl px-3.5 py-2 text-xs font-medium bg-stone-100 dark:bg-slate-800 text-stone-700 dark:text-slate-200"></div>
+
+    <!-- Duplicates View -->
+    <div id="view-duplicates" class="space-y-4"></div>
+
+    <!-- Huge Files View -->
+    <div id="view-huge" class="hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+
+    <!-- WizTree Folder Tree View -->
+    <div id="view-tree" class="hidden space-y-2 font-mono text-xs"></div>
+  </section>
+</div>
+
+<!-- Side-by-Side Loupe Modal -->
+<div id="loupe-modal" class="hidden fixed inset-0 z-50 bg-stone-950/85 dark:bg-slate-950/92 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="w-full max-w-5xl rounded-2xl border border-stone-700 dark:border-slate-700 bg-stone-900 dark:bg-slate-900 text-stone-100 shadow-2xl overflow-hidden">
+    <div class="flex items-center justify-between px-4 py-3 border-b border-stone-800 dark:border-slate-800">
+      <h3 class="text-sm font-semibold">Side-by-Side Loupe Preview</h3>
+      <button id="loupe-close" type="button" class="px-2.5 py-1 rounded-lg text-xs bg-stone-800 hover:bg-stone-700 cursor-pointer">Close (Esc)</button>
+    </div>
+    <div id="loupe-body" class="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 max-h-[75vh] overflow-y-auto"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const INITIAL_ANALYSIS = {{ analysis_json | safe }};
+  let state = {
+    analysis: INITIAL_ANALYSIS,
+    tab: 'duplicates',
+    media: 'all',
+    minBytes: 0,
+    decisions: {}, // path -> 'keep' | 'trash'
+    focusedPaths: [],
+    focusIndex: 0,
+  };
+
+  function seedDecisions(data) {
+    const map = {};
+    (data.duplicates || []).forEach(group => {
+      (group.files || []).forEach(f => {
+        map[f.path] = f.suggestion === 'keep' ? 'keep' : 'trash';
+      });
+    });
+    state.decisions = map;
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes || 0);
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+
+  function previewUrl(path) {
+    return `/api/storage/preview?path=${encodeURIComponent(path)}`;
+  }
+
+  function updateTrashButton() {
+    const selected = Object.entries(state.decisions).filter(([, v]) => v === 'trash').map(([k]) => k);
+    document.getElementById('trash-count').textContent = String(selected.length);
+    document.getElementById('btn-move-trash').disabled = selected.length === 0;
+  }
+
+  function showStatus(msg) {
+    const el = document.getElementById('sa-status');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+  }
+
+  function renderProfile() {
+    const host = document.getElementById('profile-traits');
+    const traits = (state.analysis.profile && state.analysis.profile.traits) || [];
+    if (!traits.length) {
+      host.innerHTML = '<span class="text-xs text-stone-500 dark:text-slate-400">Run a scan to learn your local clutter habits (stays strictly on this machine).</span>';
+      return;
+    }
+    host.innerHTML = traits.map(t => `
+      <div class="inline-flex items-center gap-2 rounded-xl border border-stone-200 dark:border-slate-700 bg-stone-50 dark:bg-slate-950 px-3 py-1.5 text-xs">
+        <span class="font-medium text-stone-800 dark:text-slate-200">${t.label}</span>
+        <span class="text-stone-500 dark:text-slate-400">${t.detail}</span>
+        ${t.status === 'confirmed'
+          ? '<span class="text-emerald-700 dark:text-emerald-400 font-semibold">Confirmed</span>'
+          : `<button type="button" data-profile-action="confirm" data-trait="${t.id}" class="text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer">Confirm</button>`
+        }
+        <button type="button" data-profile-action="dismiss" data-trait="${t.id}" class="text-stone-400 hover:text-rose-600 cursor-pointer" title="Dismiss">&times;</button>
+      </div>
+    `).join('');
+  }
+
+  function renderDuplicates() {
+    const host = document.getElementById('view-duplicates');
+    const groups = (state.analysis.duplicates || []).filter(g => {
+      if (state.media !== 'all' && g.media_type !== state.media) return false;
+      if (Number(g.size_bytes) < state.minBytes) return false;
+      return true;
+    });
+    state.focusedPaths = groups.flatMap(g => (g.files || []).map(f => f.path));
+
+    if (!groups.length) {
+      host.innerHTML = '<p class="text-sm text-stone-500 dark:text-slate-400 py-6 text-center">No duplicate groups match your current filters.</p>';
+      return;
+    }
+    host.innerHTML = groups.map((g, gi) => `
+      <div class="rounded-xl border border-stone-200 dark:border-slate-800 bg-stone-50 dark:bg-slate-950/60 p-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="text-xs">
+            <span class="font-semibold text-stone-900 dark:text-slate-100">SHA-256 ${g.hash}</span>
+            <span class="text-stone-500 dark:text-slate-400 ml-2">${g.files.length} copies &middot; ${g.size_human} each &middot; Save ${g.reclaimable_human}</span>
+          </div>
+          <button type="button" data-loupe-group="${gi}" class="px-2.5 py-1 rounded-lg text-[11px] font-medium border border-stone-300 dark:border-slate-700 hover:bg-stone-200 dark:hover:bg-slate-800 cursor-pointer">Compare (Space)</button>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          ${g.files.map(f => {
+            const d = state.decisions[f.path] || 'keep';
+            const border = d === 'trash'
+              ? 'border-rose-600/60 bg-rose-50/60 dark:bg-rose-950/20'
+              : 'border-emerald-700/60 bg-emerald-50/50 dark:bg-emerald-950/20';
+            const thumb = f.media_type === 'image'
+              ? `<img src="${previewUrl(f.path)}" loading="lazy" alt="${f.name}" class="h-28 w-full object-cover rounded-lg bg-stone-200 dark:bg-slate-800 mb-2">`
+              : `<div class="h-20 w-full rounded-lg bg-stone-200 dark:bg-slate-800 flex items-center justify-center text-[11px] uppercase tracking-wider text-stone-500 dark:text-slate-400 mb-2">${f.media_type}</div>`;
+            return `
+              <div data-file-path="${f.path}" class="sa-item rounded-xl border ${border} p-2.5 transition">
+                ${thumb}
+                <p class="text-xs font-medium truncate text-stone-900 dark:text-slate-100" title="${f.path}">${f.name}</p>
+                <p class="text-[11px] text-stone-500 dark:text-slate-400 truncate" title="${f.path}">${f.path}</p>
+                <div class="flex items-center justify-between gap-2 mt-2">
+                  <span class="text-[10px] text-stone-500 dark:text-slate-400">${f.keep_reason || ''}</span>
+                  <div class="flex items-center gap-1">
+                    <button type="button" data-decide="keep" data-path="${f.path}" class="px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${d === 'keep' ? 'bg-emerald-700 text-white' : 'bg-stone-200 dark:bg-slate-800 text-stone-700 dark:text-slate-300'}">Keep</button>
+                    <button type="button" data-decide="trash" data-path="${f.path}" class="px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${d === 'trash' ? 'bg-rose-700 text-white' : 'bg-stone-200 dark:bg-slate-800 text-stone-700 dark:text-slate-300'}">Trash</button>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function renderHuge() {
+    const host = document.getElementById('view-huge');
+    const items = (state.analysis.huge_files || []).filter(f => {
+      if (state.media !== 'all' && f.media_type !== state.media) return false;
+      if (Number(f.size_bytes) < state.minBytes) return false;
+      return true;
+    });
+    if (!items.length) {
+      host.innerHTML = '<p class="col-span-full text-sm text-stone-500 dark:text-slate-400 py-6 text-center">No huge files match your current filters.</p>';
+      return;
+    }
+    host.innerHTML = items.map(f => {
+      const d = state.decisions[f.path] || 'keep';
+      const border = d === 'trash' ? 'border-rose-600/60' : 'border-stone-200 dark:border-slate-800';
+      return `
+        <div class="rounded-xl border ${border} bg-stone-50 dark:bg-slate-950/60 p-3">
+          ${f.media_type === 'image' ? `<img src="${previewUrl(f.path)}" loading="lazy" alt="${f.name}" class="h-32 w-full object-cover rounded-lg bg-stone-200 dark:bg-slate-800 mb-2">` : ''}
+          <div class="flex items-start justify-between gap-2">
+            <p class="text-xs font-medium truncate text-stone-900 dark:text-slate-100" title="${f.path}">${f.name}</p>
+            <span class="shrink-0 text-xs font-semibold text-stone-700 dark:text-slate-200">${f.size_human}</span>
+          </div>
+          <p class="text-[11px] text-stone-500 dark:text-slate-400 truncate mt-0.5" title="${f.path}">${f.path}</p>
+          <div class="flex items-center justify-between mt-2">
+            <span class="text-[10px] uppercase tracking-wider text-stone-500 dark:text-slate-400">${f.media_type} &middot; ${f.modified_date}</span>
+            <button type="button" data-decide="${d === 'trash' ? 'keep' : 'trash'}" data-path="${f.path}" class="px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${d === 'trash' ? 'bg-rose-700 text-white' : 'bg-stone-200 dark:bg-slate-800 text-stone-700 dark:text-slate-300'}">${d === 'trash' ? 'Marked Trash' : 'Mark Trash'}</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderTreeNode(node, depth = 0) {
+    const pad = depth * 16;
+    const barW = Math.min(100, Math.max(2, Number(node.pct || 0)));
+    const children = (node.children || []).map(c => renderTreeNode(c, depth + 1)).join('');
+    return `
+      <details ${depth === 0 ? 'open' : ''} class="border-b border-stone-100 dark:border-slate-800/70">
+        <summary class="flex items-center gap-3 py-1.5 px-2 cursor-pointer hover:bg-stone-100 dark:hover:bg-slate-800/60" style="padding-left:${pad + 8}px">
+          <span class="flex-1 truncate text-stone-800 dark:text-slate-200">${node.name}</span>
+          <span class="w-28 h-2 rounded-full bg-stone-200 dark:bg-slate-800 overflow-hidden shrink-0">
+            <span class="block h-full bg-emerald-600/80 dark:bg-emerald-500/70" style="width:${barW}%"></span>
+          </span>
+          <span class="w-16 text-right text-stone-600 dark:text-slate-300 shrink-0">${node.size_human}</span>
+          <span class="w-12 text-right text-stone-400 shrink-0">${node.pct}%</span>
+        </summary>
+        ${children}
+      </details>
+    `;
+  }
+
+  function renderTree() {
+    const host = document.getElementById('view-tree');
+    const roots = state.analysis.folder_tree || [];
+    host.innerHTML = roots.length
+      ? roots.map(r => renderTreeNode(r, 0)).join('')
+      : '<p class="text-sm font-sans text-stone-500 dark:text-slate-400 py-6 text-center">Run a scan to inspect the WizTree-style folder breakdown.</p>';
+  }
+
+  function renderAll() {
+    document.getElementById('scan-timestamp').textContent = state.analysis.scanned_at || 'Not scanned yet';
+    document.getElementById('stat-files').textContent = String(state.analysis.total_files || 0);
+    document.getElementById('stat-dups').textContent = String(state.analysis.duplicate_group_count || 0);
+    document.getElementById('stat-reclaim').textContent = state.analysis.duplicate_reclaimable_human || '0 B';
+    renderProfile();
+    renderDuplicates();
+    renderHuge();
+    renderTree();
+    updateTrashButton();
+  }
+
+  function openLoupe(groupIndex) {
+    const groups = (state.analysis.duplicates || []);
+    const g = groups[groupIndex];
+    if (!g) return;
+    const body = document.getElementById('loupe-body');
+    body.innerHTML = (g.files || []).slice(0, 2).map(f => `
+      <div class="rounded-xl border border-stone-700 bg-stone-950 p-3">
+        ${f.media_type === 'image'
+          ? `<img src="${previewUrl(f.path)}" class="max-h-72 w-full object-contain rounded-lg mb-2">`
+          : f.media_type === 'video'
+            ? `<video src="${previewUrl(f.path)}" controls class="max-h-72 w-full rounded-lg mb-2"></video>`
+            : `<div class="h-40 flex items-center justify-center text-xs text-stone-400">${f.media_type}</div>`}
+        <p class="text-xs font-semibold truncate">${f.name}</p>
+        <p class="text-[11px] text-stone-400 break-all">${f.path}</p>
+        <p class="text-[11px] text-stone-500 mt-1">${f.size_human} &middot; ${f.modified_date} &middot; ${f.keep_reason || ''}</p>
+      </div>
+    `).join('');
+    document.getElementById('loupe-modal').classList.remove('hidden');
+  }
+
+  // Event delegation
+  document.addEventListener('click', async (e) => {
+    const tabBtn = e.target.closest('.sa-tab');
+    if (tabBtn) {
+      state.tab = tabBtn.dataset.tab;
+      document.querySelectorAll('.sa-tab').forEach(b => {
+        const active = b.dataset.tab === state.tab;
+        b.className = active
+          ? 'sa-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-stone-900 text-white dark:bg-slate-100 dark:text-slate-950 cursor-pointer'
+          : 'sa-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold text-stone-600 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800 cursor-pointer';
+      });
+      ['duplicates', 'huge', 'tree'].forEach(t => {
+        document.getElementById(`view-${t}`).classList.toggle('hidden', t !== state.tab);
+      });
+      return;
+    }
+
+    const mediaBtn = e.target.closest('.media-chip');
+    if (mediaBtn) {
+      state.media = mediaBtn.dataset.media;
+      document.querySelectorAll('.media-chip').forEach(b => {
+        const active = b.dataset.media === state.media;
+        b.className = active
+          ? 'media-chip px-2.5 py-1 rounded-full text-[11px] font-medium bg-emerald-700/15 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300 cursor-pointer'
+          : 'media-chip px-2.5 py-1 rounded-full text-[11px] font-medium text-stone-600 dark:text-slate-400 hover:bg-stone-100 dark:hover:bg-slate-800 cursor-pointer';
+      });
+      renderDuplicates();
+      renderHuge();
+      return;
+    }
+
+    const decideBtn = e.target.closest('[data-decide]');
+    if (decideBtn) {
+      state.decisions[decideBtn.dataset.path] = decideBtn.dataset.decide;
+      renderDuplicates();
+      renderHuge();
+      updateTrashButton();
+      return;
+    }
+
+    const loupeBtn = e.target.closest('[data-loupe-group]');
+    if (loupeBtn) {
+      openLoupe(Number(loupeBtn.dataset.loupeGroup));
+      return;
+    }
+
+    const profileBtn = e.target.closest('[data-profile-action]');
+    if (profileBtn) {
+      const res = await fetch('/api/storage/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: profileBtn.dataset.profileAction, trait_id: profileBtn.dataset.trait }),
+      });
+      const data = await res.json();
+      if (data.ok && data.profile) {
+        state.analysis.profile = data.profile;
+        renderProfile();
+      }
+      return;
+    }
+  });
+
+  document.getElementById('size-threshold').addEventListener('change', (e) => {
+    state.minBytes = Number(e.target.value || 0);
+    renderDuplicates();
+    renderHuge();
+  });
+
+  document.getElementById('loupe-close').addEventListener('click', () => {
+    document.getElementById('loupe-modal').classList.add('hidden');
+  });
+
+  document.getElementById('btn-reset-profile').addEventListener('click', async () => {
+    const res = await fetch('/api/storage/profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'reset' }),
+    });
+    const data = await res.json();
+    if (data.ok && data.profile) {
+      state.analysis.profile = data.profile;
+      renderProfile();
+      showStatus('Storage Profile reset.');
+    }
+  });
+
+  document.getElementById('btn-run-scan').addEventListener('click', async () => {
+    showStatus('Scanning detected roots (skipping node_modules, .git, vendor)...');
+    const res = await fetch('/api/storage/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const data = await res.json();
+    if (data.ok && data.analysis) {
+      state.analysis = data.analysis;
+      seedDecisions(state.analysis);
+      renderAll();
+      showStatus(`Scan complete: ${data.analysis.total_files} files, ${data.analysis.duplicate_group_count} duplicate group(s).`);
+    } else {
+      showStatus(data.error || 'Scan failed. Make sure Write Mode server is running.');
+    }
+  });
+
+  document.getElementById('btn-move-trash').addEventListener('click', async () => {
+    const paths = Object.entries(state.decisions).filter(([, v]) => v === 'trash').map(([k]) => k);
+    if (!paths.length) return;
+    if (!confirm(`Move ${paths.length} selected file(s) to quarantine Trash?\n\nNothing is permanently deleted — you can restore them from ~/.agents/managing-partner/trash/.`)) return;
+    const res = await fetch('/api/storage/quarantine', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths }),
+    });
+    const data = await res.json();
+    if (data.ok) {
+      showStatus(`Moved ${data.moved_count} file(s) (${data.total_human}) to Trash: ${data.batch_dir}`);
+      paths.forEach(p => delete state.decisions[p]);
+      updateTrashButton();
+    } else {
+      showStatus(data.error || 'Could not move files to Trash.');
+    }
+  });
+
+  // Lightroom-style keyboard shortcuts: K Keep, X Trash, Left/Right Navigate, Space Loupe
+  document.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+    if (e.key === 'Escape') {
+      document.getElementById('loupe-modal').classList.add('hidden');
+      return;
+    }
+    if (!state.focusedPaths.length) return;
+    if (e.key === 'ArrowRight') {
+      state.focusIndex = (state.focusIndex + 1) % state.focusedPaths.length;
+    } else if (e.key === 'ArrowLeft') {
+      state.focusIndex = (state.focusIndex - 1 + state.focusedPaths.length) % state.focusedPaths.length;
+    } else if (e.key.toLowerCase() === 'k') {
+      state.decisions[state.focusedPaths[state.focusIndex]] = 'keep';
+      renderDuplicates(); updateTrashButton();
+    } else if (e.key.toLowerCase() === 'x') {
+      state.decisions[state.focusedPaths[state.focusIndex]] = 'trash';
+      renderDuplicates(); updateTrashButton();
+    } else if (e.key === ' ') {
+      e.preventDefault();
+      openLoupe(0);
+    }
+  });
+
+  seedDecisions(state.analysis);
+  renderAll();
+</script>
+{% endblock %}

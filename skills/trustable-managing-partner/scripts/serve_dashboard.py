@@ -21,10 +21,12 @@ import webbrowser
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from build_dashboard import generate_dashboard
 from projects_db import MANAGING_DIR, PROJECTS_DB_PATH, connect_projects_db
+from storage_analyzer import load_storage_analysis, quarantine_files, run_storage_analysis
+from storage_profile import apply_profile_action
 
 ALLOWED_MILESTONE_STATUSES = {"planned", "in_progress", "done", "blocked"}
 
@@ -82,8 +84,9 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self) -> None:  # noqa: N802
-        """Handle health checks and static dashboard/project page requests."""
-        path = urlparse(self.path).path
+        """Handle health checks, storage preview streaming, and static dashboard pages."""
+        parsed = urlparse(self.path)
+        path = parsed.path
         if path == "/favicon.ico":
             self.send_response(204)
             self.end_headers()
@@ -96,6 +99,25 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                     "db": str(PROJECTS_DB_PATH),
                 }
             )
+            return
+        if path == "/api/storage/analysis":
+            self._send_json({"ok": True, "analysis": load_storage_analysis()})
+            return
+        if path == "/api/storage/preview":
+            qs = parse_qs(parsed.query)
+            raw_path = (qs.get("path") or [""])[0]
+            target = Path(raw_path).expanduser().resolve() if raw_path else None
+            if not target or not target.exists() or not target.is_file():
+                self._send_json({"ok": False, "error": "Preview file not found"}, status=404)
+                return
+            content_type, _ = mimetypes.guess_type(str(target))
+            data = target.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", content_type or "application/octet-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
             return
         self._serve_static(path)
 
@@ -233,6 +255,31 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
             rebuilt = rebuild_static_dashboard()
             self._send_json({"ok": True, "slug": slug, "rebuilt": rebuilt})
+            return
+
+        if path == "/api/storage/scan":
+            roots = payload.get("roots")
+            min_size_mb = float(payload.get("min_size_mb", 1.0))
+            analysis = run_storage_analysis(roots=roots if isinstance(roots, list) else None, min_size_mb=min_size_mb, save=True)
+            rebuild_static_dashboard()
+            self._send_json({"ok": True, "analysis": analysis})
+            return
+
+        if path == "/api/storage/profile":
+            action = str(payload.get("action", "")).strip()
+            trait_id = payload.get("trait_id")
+            profile = apply_profile_action(action, str(trait_id) if trait_id else None)
+            rebuild_static_dashboard()
+            self._send_json({"ok": True, "profile": profile})
+            return
+
+        if path == "/api/storage/quarantine":
+            paths = payload.get("paths")
+            if not isinstance(paths, list) or not paths:
+                self._send_json({"ok": False, "error": "Provide a non-empty 'paths' list."}, status=400)
+                return
+            result = quarantine_files([str(p) for p in paths])
+            self._send_json(result)
             return
 
         self._send_json({"ok": False, "error": "Unknown endpoint"}, status=404)

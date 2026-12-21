@@ -31,8 +31,28 @@ python3 ~/.gemini/config/skills/trustable-managing-partner/scripts/projects_db.p
 # Run a read-only storage scan
 python3 ~/.gemini/config/skills/trustable-managing-partner/scripts/storage_scan.py scan --root ~/Projects
 
-# Generate the lightweight HTML/SVG dashboard
+# Generate the lightweight HTML/SVG dashboard (includes Storage Analysis)
 python3 ~/.gemini/config/skills/trustable-managing-partner/scripts/build_dashboard.py
+
+# Run a dry-run Storage Analysis scan (duplicates, huge files, WizTree folder tree, local profile)
+python3 ~/.gemini/config/skills/trustable-managing-partner/scripts/storage_analyzer.py scan
+
+# Start Write Mode server for live previews & safe Trash quarantine
+python3 ~/.gemini/config/skills/trustable-managing-partner/scripts/serve_dashboard.py --open
 ```
 
-Open `~/.agents/managing-partner/dashboard.html` in any browser — it loads instantaneously with zero external requests.
+### Prefer plain English? Just paste these AI prompts:
+- **Scan for duplicates & huge files:** *"Run a dry-run Storage Analysis scan on my Downloads, Pictures, and Videos folders."*
+- **Open the visual dashboard:** *"Start the Trustable Managing Partner dashboard and open Storage Analysis."*
+- **Check your learned clutter habits:** *"Show me my local Storage Profile hotspots and let me confirm or reset them."*
+- **Free space safely:** *"Move the duplicate files I marked as Trash into quarantine (no permanent delete)."*
+
+## Storage Analysis
+
+Open **`storage.html`** (via the **Open Storage Analysis →** button on `dashboard.html`) to review:
+- **Cross-OS SCM scan roots** (Linux, macOS, Windows, Android/Termux, and iOS sandboxed guidance).
+- **Local Storage Profile** (`share_tier = "private"`, metadata only) — confirm, dismiss, or reset learned clutter habits.
+- **Duplicates** (SHA-256 grouped) & **Huge Files** (media filters + size threshold), plus a secondary WizTree-style **Folder Tree**.
+- **Lightroom-style workflow:** `K` Keep, `X` Trash, `←`/`→` Navigate, `Space` Side-by-Side Loupe Modal.
+- **Dual restrained palettes:** Neutral Darkroom Slate (dark) and Warm Paper / Stone (light).
+- **Quarantine safety:** selected files move to `~/.agents/managing-partner/trash/<timestamp>/` with a `manifest.json` (never instant permanent delete).
