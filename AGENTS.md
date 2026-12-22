@@ -6,7 +6,6 @@ Repo-wide invariants for **`charles-prof/agent-skills`**.
 
 - **Category source folders** (`cms/`, `content/`, `design/`, `engineering/`, `research/`, `workflow/`) are the source of truth for categorized skills.
 - **`skills/`** is the flattened mirror synced by `scripts/sync_skills.py` (`npm run sync`).
-- **Known exception:** `skills/trustable-managing-partner/` currently lives only under `skills/`. Do not run a destructive sync that deletes it.
 
 ## 2. Rule vs. Skill Separation
 
