@@ -15,21 +15,9 @@ This procedure encodes hard-won production lessons into an executable standard: 
 
 ---
 
-## 🛑 Non-Negotiable Hard-Gate Rules
+## Invariants
 
-When an AI agent or engineer operates under this skill, the following four production hard-gates must be strictly respected:
-
-1. **Gate 1: Priority-0 Staging Environment Guard**  
-   Non-production domains (staging, preview, dev, test) must inject a Priority-0 hard `noindex, nofollow, noarchive, nosnippet` meta tag and immediately bail out of all Schema.org structured data injection. Never allow staging environments to be indexed by search engines or pollute the live entity graph.
-
-2. **Gate 2: 100% Self-Hosted Local Font Pipeline (Zero External Font Calls)**  
-   External third-party font CDNs (e.g. `fonts.googleapis.com`, `fonts.gstatic.com`, Typekit) are strictly forbidden in production builds. All typography must be self-hosted locally in `.woff2` format, preloaded in critical CSS, and declared with `font-display: swap`. Any `@import url("http...")` in stylesheets is treated as a fatal build violation.
-
-3. **Gate 3: Zero Cumulative Layout Shift (CLS < 0.1)**  
-   Every image, video, SVG canvas, and embed must declare explicit intrinsic dimensions (`width` and `height`) or an explicit CSS `aspect-ratio`. Dynamic content or late-loading banners must never cause layout reflow. Native `loading="lazy"` and `decoding="async"` must be applied to all below-the-fold media.
-
-4. **Gate 4: Pre-Release SEO & Core Web Vitals Audit Gate**  
-   Before any code release, the automated verification script (`scripts/audit_production_readiness.py`) must execute and pass with zero errors. All pages must have canonical tags, descriptive titles, human meta descriptions, valid Schema.org `@graph` JSON-LD, zero font leaks, and zero missing image dimensions.
+All invariants live in `.agents/rules/production-seo-performance.md` (Priority-0 staging guard, 100% self-hosted fonts, CLS < 0.1 dimension reservation, and pre-release audit gate).
 
 ---
 

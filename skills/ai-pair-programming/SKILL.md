@@ -16,22 +16,9 @@ This framework transforms AI pairing from an unpredictable single-agent interact
 
 ---
 
-## 🛑 Non-Negotiable Hard-Gate Rules
+## Invariants
 
-When an AI agent pairs on any task, the following five production hard-gates must be strictly respected:
-
-1. **Gate 1: Project Topology, BMad Tooling & Roster Approval Before Code**
-   Never modify source files without first establishing the active team roster (size, roles, personas) and tooling capabilities. The agent must run the project topology detector (`scripts/detect-team-topology.mjs`). If the BMad Method is not detected and the project has testing, architectural, or PRD requirements, the agent must proactively propose:
-   *"Would you like to install the BMad suite to give Murat full Test Engineering Architecture (TEA) capabilities and Winston architectural design tools?"*
-   Installation only proceeds upon explicit user approval.
-2. **Gate 2: Interactive Alignment Gate (`/grill-me` + `/plan`)**
-   For non-trivial features, refactors, or architectural shifts, the agent must ask clarifying multiple-choice questions with recommended options and generate an approved plan spec before modifying code. Never assume requirements.
-3. **Gate 3: The "Two Main Players" & Inversion Safeguard**
-   When styling or theming UI, modifying accent colors alone is strictly forbidden. Both **Background** and **Panel** surfaces must be calibrated together to preserve aesthetic soul. Furthermore, all surfaces must pass a Light/Dark Mode Inversion Audit (never leave hardcoded dark-mode tokens like `text-white` on light-mode backgrounds).
-4. **Gate 4: Atomic Reversible Conventional Commits**
-   Every completed milestone, refactor, or bug fix must be captured as a discrete, reversible conventional commit (`feat:`, `fix:`, `style:`, `test:`, `chore:`). Commits must never mix unrelated concerns or leave uncommitted debris in the working tree.
-5. **Gate 5: Strict Pre-Flight Verification Gate**
-   No task is complete, and no release tag is published, until the project's verification suite (typecheck, linting, unit tests, and production build) passes with clean process exits.
+Follow `.agents/rules/ai-pair-programming.md` for all pairing invariants (roster approval, `/grill-me` alignment, Two Main Players theming, atomic commits, and pre-flight verification).
 
 ---
 

@@ -1,0 +1,21 @@
+# Agent & Developer Guardrails (`AGENTS.md`)
+
+Repo-wide invariants for **`charles-prof/agent-skills`**.
+
+## 1. Repository Layout (Source vs. Synced Mirror)
+
+- **Category source folders** (`cms/`, `content/`, `design/`, `engineering/`, `research/`, `workflow/`) are the source of truth for categorized skills.
+- **`skills/`** is the flattened mirror synced by `scripts/sync_skills.py` (`npm run sync`).
+- **Known exception:** `skills/trustable-managing-partner/` currently lives only under `skills/`. Do not run a destructive sync that deletes it.
+
+## 2. Rule vs. Skill Separation
+
+- Follow `.agents/rules/rule-vs-skill.md`:
+  - **Rules** (`.agents/rules/*.md`, `AGENTS.md`): short constraints & invariants.
+  - **Skills** (`SKILL.md`): multi-step workflows, procedures, and scripts.
+
+## 3. Honesty & Verification
+
+- Read surrounding files before editing or making claims — never rely on a bare `grep`.
+- Run `npm run verify` (and syntax checks on modified scripts) before claiming a skill is ready.
+- Never commit API keys, tokens, FTP credentials, or private local user profiles (`share_tier=private`).

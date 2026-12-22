@@ -14,16 +14,9 @@ Execute this runbook **before** shipping schema migrations, financial modules (p
 
 ---
 
-## 🛑 Non-Negotiable Hard-Gate Rules
+## Invariants
 
-1. **Backup-Before-Mutation (Verified Vault):**
-   Never run schema changes (`ALTER TABLE`, `dbDelta`), migrations, or financial rollouts without first capturing a fresh, SHA-256 checksummed snapshot of both database and application files inside a gitignored `.backups/` directory. Raw SQL dumps must **never** be committed to Git.
-2. **Strict Local-Only Stress Testing:**
-   Load and concurrency tests must **never** target production domains. Every stress runner must enforce a strict host allowlist (`localhost`, `127.0.0.1`, `::1`, or `*.test`) and hard-abort on any external/live hostname.
-3. **Zero-Trust Relational & Ledger Integrity:**
-   Since WordPress/MyISAM/mixed schemas rarely enforce database-level foreign keys cleanly across `wp_users` and custom tables, run automated integrity checks regularly to catch orphaned child rows, invalid value bounds, missing performance indexes, and ledger sum mismatches (`SUM(line_items) == header_total`).
-4. **Immutable Financial Snapshots & Idempotent Locks:**
-   Once a financial/payroll run is finalized, line items must freeze historical values (`base_pay`, `net_amount`) rather than reading mutable rates later, and payout actions must enforce strict state transitions (`draft -> finalized -> processing -> paid`) to block double-payment under concurrent clicks.
+All invariants live in `.agents/rules/production-gate-zero.md` (backup-before-mutation, local-only stress testing, zero-trust relational/ledger integrity, and immutable financial snapshots with idempotent locks).
 
 ---
 

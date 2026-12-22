@@ -13,16 +13,9 @@ Follow this runbook whenever scraping, parsing, or integrating Google Reviews, G
 
 ---
 
-## 🛑 Non-Negotiable Hard-Gate Rules
+## Invariants
 
-When an AI agent executes tasks under this skill, the following six production hard-gates must be strictly respected:
-
-1. **Strict Human-in-the-Loop Confirmation**: NEVER write, save, or commit scraped reviews into code, databases, or content registries without presenting the candidate quotes in an alignment interview and receiving explicit user confirmation.
-2. **Zero AI / Stock Avatars for Real Reviewers**: NEVER substitute a real human reviewer's avatar with AI-generated portraits or generic stock photography. If an authentic Google profile photo is available, crop and preserve it; otherwise, use an authentic **First-Letter Avatar Fallback** (e.g., "G" for Gomathi, "J" for Janani) matching the brand palette.
-3. **Zero Hallucination / Verbatim Integrity**: Quotes must be verbatim from real users. Never summarize, polish grammar, or alter the meaning of a customer's testimonial without explicit user directive. Preserve authentic regional phrases and student/parent context.
-4. **No Anti-Bot or CAPTCHA Bypasses**: Never attempt to bypass, automate, or defeat Google CAPTCHAs, Cloudflare checks, or bot detection. If direct HTTP requests fail or are blocked, immediately transition to the hybrid protocol (user-provided screenshot or Google Maps link).
-5. **Truncation Flagging (`...More`)**: If a review quote in a screenshot or snippet is truncated with an ellipsis or "More" button, explicitly flag it to the user. Do not invent the missing text.
-6. **Comprehensive Trust Metadata**: Always capture the anchor rating (e.g. `4.4 / 5`), total review count (e.g. `60 reviews`), physical address, and a direct Google Maps URL alongside individual review cards.
+All invariants live in `.agents/rules/google-reviews-verification.md` (HITL confirmation gate, zero AI/stock avatars, verbatim integrity, no anti-bot/CAPTCHA bypasses, truncation flagging, and trust metadata).
 
 ---
 

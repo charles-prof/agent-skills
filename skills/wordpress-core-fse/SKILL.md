@@ -14,14 +14,9 @@ Follow this runbook when building, refactoring, or auditing WordPress Full Site 
 
 ---
 
-## 🛑 Non-Negotiable Hard-Gate Rules
+## Invariants
 
-When an AI agent executes tasks under this skill, the following four production hard-gates must be strictly respected:
-
-1. **Zero Inline Layout Styling**: Never inject layout styles (`style="display: flex"`, `style="padding:..."`, `style="margin:..."`, `style="grid-template-columns:..."`) directly into block markup or template parts. All layout orchestration belongs in the theme's SMACSS layout or module layers.
-2. **Strict 8pt Grid Quantization**: All spacing presets in `theme.json` (`spacingSizes`) and CSS layout rules must strictly follow an 8pt mathematical scale (`8px`, `16px`, `24px`, `32px`, `40px`, `48px`, `56px`, `64px`, `80px`, `96px`). Arbitrary one-off spacing values (`13px`, `27px`, `55px`) are forbidden.
-3. **Declarative SSOT Data Registries**: For multi-entity datasets (e.g. branch campuses, clinic locations, academic departments, recurring program suites), never hardcode data into page post content. Store data declaratively in PHP registries and inject it dynamically via context resolvers.
-4. **Bespoke Dynamic Block Standard**: All custom blocks must use the native Block API v3 (`block.json`), declare server-side rendering (`"render": "file:./render.php"`), and output clean, semantic BEM markup (`.m-<block>__<element>--<modifier>`).
+All invariants live in `.agents/rules/wordpress-core-fse.md` (zero inline layout styling, strict 8pt grid, declarative SSOT data registries, and Block API v3 dynamic `render.php` blocks).
 
 ---
 

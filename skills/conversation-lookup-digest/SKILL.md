@@ -15,21 +15,9 @@ year (`YYYY/weekly/YYYY-Www.md`, `YYYY/monthly/YYYY-MM.md`) plus a master
 
 ---
 
-## 🛑 Hard-Gate Rules
+## Invariants
 
-1. **Gitignore Before Generation:**
-   Ensure `docs/conversations/` is listed in `.gitignore` before writing any conversation digest files so local chat logs and operational details never push to GitHub.
-2. **Project-Only Scoping:**
-   `ConversationService/ListConversations(projectId=...)` can include unrelated client or side-project conversations started inside the same IDE project container. Always filter to target-project conversations (`--keyword` / `--exclude-prefix`), and never merge all local `~/.gemini/antigravity-cli/brain/` folders when `ListConversations` succeeds.
-3. **Accurate Transcript Schema:**
-   In Antigravity `transcript.jsonl`, extract user prompts from `source == "USER_EXPLICIT"` and `type == "USER_INPUT"`, and final assistant outcomes from `source == "MODEL"` and `type == "PLANNER_RESPONSE"` where `tool_calls` is absent.
-4. **Human-Relevant Git Stats Only:**
-   Never use `git log --reverse -n 1` for the first commit (`-n 1` runs before `--reverse`); use `git rev-list --max-parents=0 HEAD`. Exclude vendor/core noise (`node_modules/`, `wp-includes/`, `wp-admin/`) from activity hotspots.
-5. **Mandatory HITL Curation Gate:**
-   Before writing any weekly or monthly `.md` file, present extracted candidates and ask the user:
-   - Summary depth: **3**, **7**, or **15** lines?
-   - Include **human-relevant git commit stats**? (`Yes` / `No`)
-   - Which extracted items to promote, keep, or drop as **Key Decisions**?
+Follow `.agents/rules/conversation-lookup-digest.md` for all digest invariants (gitignore first, project-only scoping, accurate transcript schema, clean git stats, and HITL curation gate).
 
 ---
 

@@ -15,19 +15,9 @@ Follow this runbook whenever writing, auditing, or replacing client-facing websi
 
 ---
 
-## 🛑 Non-Negotiable Hard-Gate Rules
+## Invariants
 
-1. **Gate 1: Location, Region & Language Discovery First**  
-   Never draft a headline or paragraph until you have documented the client's physical office location, city/district, cultural region, and the languages spoken by their everyday customers (e.g., Trichy, Tamil Nadu — Tamil + conversational Indian English).
-
-2. **Gate 2: Common Local Dialect & Idiom Research**  
-   Research how local customers actually speak, ask questions, and describe the client's craft in everyday conversation. Prefer short, active sentences, concrete nouns, and natural local cadence over textbook or Silicon Valley phrasing.
-
-3. **Gate 3: Mandatory Client Copy Approval Gate Before Code**  
-   Never write unapproved draft copy straight into production templates (`.php`, `.html`, `.tsx`, `.astro`). Present the proposed copy in a structured approval brief (`templates/copy-approval-brief.template.md`) alongside the local rationale and wait for explicit client/user approval.
-
-4. **Gate 4: Zero Corporate Jargon, LLM Slop & FOMO**  
-   Every client-facing template must pass `scripts/lint_local_copy.py` with zero banned corporate buzzwords, passive template fillers, or manipulative urgency/FOMO phrasing.
+All invariants live in `.agents/rules/local-dialect-copy.md` (location/language discovery first, local dialect grounding, approval gate before code, and zero jargon/LLM slop/FOMO).
 
 ---
 
