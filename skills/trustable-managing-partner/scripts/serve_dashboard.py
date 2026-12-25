@@ -27,6 +27,22 @@ from build_dashboard import generate_dashboard
 from projects_db import MANAGING_DIR, PROJECTS_DB_PATH, connect_projects_db
 from storage_analyzer import load_storage_analysis, quarantine_files, run_storage_analysis
 from storage_profile import apply_profile_action
+from conversation_archiver import (
+    DEFAULT_DB_PATH as CONVERSATIONS_DB_PATH,
+    archive_conversation,
+    get_conversation_detail,
+    list_conversations,
+    query_conversations,
+    restore_conversation,
+    search_conversations,
+)
+
+TIP_REMEMBER_SCRIPT = (
+    Path(__file__).resolve().parents[2]
+    / "trustable-intelligent-partner"
+    / "scripts"
+    / "remember.py"
+)
 
 ALLOWED_MILESTONE_STATUSES = {"planned", "in_progress", "done", "blocked"}
 
@@ -102,6 +118,48 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/storage/analysis":
             self._send_json({"ok": True, "analysis": load_storage_analysis()})
+            return
+        if path == "/api/conversations":
+            qs = parse_qs(parsed.query)
+            q = (qs.get("q") or [""])[0].strip()
+            project = (qs.get("project") or [""])[0].strip() or None
+            topic = (qs.get("topic") or [""])[0].strip() or None
+            status = (qs.get("status") or [""])[0].strip() or None
+            source = (qs.get("source") or [""])[0].strip() or None
+            limit = int((qs.get("limit") or ["30"])[0] or 30)
+            offset = int((qs.get("offset") or ["0"])[0] or 0)
+            res = query_conversations(
+                CONVERSATIONS_DB_PATH,
+                q=q,
+                project=project,
+                topic=topic,
+                status=status,
+                source=source,
+                limit=limit,
+                offset=offset,
+            )
+            self._send_json({"ok": True, "conversations": res["items"], **res})
+            return
+        if path == "/api/conversations/detail":
+            qs = parse_qs(parsed.query)
+            cid = (qs.get("id") or [""])[0].strip()
+            if not cid:
+                self._send_json({"ok": False, "error": "Missing id"}, status=400)
+                return
+            turn_offset = int((qs.get("turn_offset") or ["0"])[0] or 0)
+            turn_limit = int((qs.get("turn_limit") or ["25"])[0] or 25)
+            match_q = (qs.get("q") or [""])[0].strip()
+            detail = get_conversation_detail(
+                cid,
+                db_path=CONVERSATIONS_DB_PATH,
+                turn_offset=turn_offset,
+                turn_limit=turn_limit,
+                match_query=match_q,
+            )
+            if not detail:
+                self._send_json({"ok": False, "error": "Conversation not found"}, status=404)
+                return
+            self._send_json({"ok": True, "conversation": detail})
             return
         if path == "/api/storage/preview":
             qs = parse_qs(parsed.query)
@@ -280,6 +338,64 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 return
             result = quarantine_files([str(p) for p in paths])
             self._send_json(result)
+            return
+
+        if path == "/api/conversations/archive":
+            cid = str(payload.get("id", "")).strip()
+            if not cid:
+                self._send_json({"ok": False, "error": "Missing conversation id"}, status=400)
+                return
+            res = archive_conversation(cid, CONVERSATIONS_DB_PATH)
+            self._send_json({"ok": True, **res})
+            return
+
+        if path == "/api/conversations/restore":
+            cid = str(payload.get("id", "")).strip()
+            if not cid:
+                self._send_json({"ok": False, "error": "Missing conversation id"}, status=400)
+                return
+            res = restore_conversation(cid, CONVERSATIONS_DB_PATH)
+            self._send_json({"ok": True, **res})
+            return
+
+        if path == "/api/conversations/remember":
+            if not TIP_REMEMBER_SCRIPT.exists():
+                self._send_json({"ok": False, "error": "Partner remember.py not found"}, status=404)
+                return
+            topic = str(payload.get("topic") or "conversation-insight").strip()[:60]
+            emotion = str(payload.get("emotion") or "trust").strip()
+            summary = str(payload.get("summary") or "").strip()[:500]
+            why = str(payload.get("why") or "Promoted from TMP Conversations Reader").strip()[:300]
+            rule = str(payload.get("rule") or "").strip()[:300]
+            project_path = str(payload.get("project_path") or "").strip()
+            if not summary:
+                self._send_json({"ok": False, "error": "Missing summary text"}, status=400)
+                return
+            cmd = [
+                sys.executable,
+                str(TIP_REMEMBER_SCRIPT),
+                "--topic",
+                topic,
+                "--emotion",
+                emotion,
+                "--valence",
+                "1",
+                "--intensity",
+                "4",
+                "--summary",
+                summary,
+                "--why",
+                why,
+            ]
+            if project_path and Path(project_path).is_dir():
+                cmd.extend(["--project-dir", project_path])
+            if rule:
+                cmd.extend(["--rule", rule])
+            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            if proc.returncode != 0:
+                self._send_json({"ok": False, "error": proc.stderr or proc.stdout}, status=500)
+                return
+            self._send_json({"ok": True, "message": proc.stdout.strip()})
             return
 
         self._send_json({"ok": False, "error": "Unknown endpoint"}, status=404)

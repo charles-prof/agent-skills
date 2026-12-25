@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% set active_tab = 'storage' %}
 {% block title %}Storage Analysis — Trustable Managing Partner{% endblock %}
 
 {% block content %}
@@ -75,6 +76,7 @@
         <button type="button" data-tab="duplicates" class="sa-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-stone-900 text-white dark:bg-slate-100 dark:text-slate-950 cursor-pointer">Duplicates</button>
         <button type="button" data-tab="huge" class="sa-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold text-stone-600 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800 cursor-pointer">Huge Files</button>
         <button type="button" data-tab="tree" class="sa-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold text-stone-600 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800 cursor-pointer">Folder Tree</button>
+        <button type="button" data-tab="artifacts" class="sa-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold text-stone-600 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800 cursor-pointer">Project Artifacts</button>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
@@ -103,6 +105,9 @@
 
     <!-- WizTree Folder Tree View -->
     <div id="view-tree" class="hidden space-y-2 font-mono text-xs"></div>
+
+    <!-- Project Artifacts Sweep View (All | Inactive | Active) -->
+    <div id="view-artifacts" class="hidden space-y-3"></div>
   </section>
 </div>
 
@@ -121,8 +126,11 @@
 {% block scripts %}
 <script>
   const INITIAL_ANALYSIS = {{ analysis_json | safe }};
+  const INITIAL_ARTIFACTS = {{ artifact_items_json | default('[]') | safe }};
   let state = {
     analysis: INITIAL_ANALYSIS,
+    artifacts: INITIAL_ARTIFACTS,
+    artifactFilter: 'all', // 'all' | 'inactive' | 'active'
     tab: 'duplicates',
     media: 'all',
     minBytes: 0,
@@ -321,6 +329,61 @@
       : '<p class="text-sm font-sans text-stone-500 dark:text-slate-400 py-6 text-center">Run a scan to inspect the WizTree-style folder breakdown.</p>';
   }
 
+  function renderArtifacts() {
+    const host = document.getElementById('view-artifacts');
+    const items = state.artifacts || [];
+    const filter = state.artifactFilter || 'all';
+    const counts = {
+      all: items.length,
+      inactive: items.filter(i => i.registry_status === 'inactive').length,
+      active: items.filter(i => i.registry_status === 'active').length,
+    };
+    const filtered = filter === 'all' ? items : items.filter(i => i.registry_status === filter);
+    const chip = (key, label) => {
+      const active = filter === key;
+      const cls = active
+        ? 'bg-stone-900 text-white dark:bg-slate-100 dark:text-slate-950'
+        : 'text-stone-600 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800';
+      return `<button type="button" data-artifact-filter="${key}" class="px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${cls}">${label} (${counts[key]})</button>`;
+    };
+    const rows = filtered.map(item => {
+      const isTrash = state.decisions[item.path] === 'trash';
+      const badge = item.is_active
+        ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">Active</span>`
+        : `<span class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-stone-100 text-stone-600 dark:bg-slate-800 dark:text-slate-300">Inactive</span>`;
+      const btnCls = isTrash
+        ? 'bg-rose-700 text-white'
+        : 'bg-stone-100 text-stone-700 dark:bg-slate-800 dark:text-slate-200 hover:bg-rose-100 dark:hover:bg-rose-950/40';
+      return `
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border ${isTrash ? 'border-rose-400 dark:border-rose-700' : 'border-stone-200 dark:border-slate-800'} bg-stone-50/70 dark:bg-slate-950/50 px-3.5 py-2.5 text-xs">
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-semibold text-stone-900 dark:text-slate-100">${escapeHtml(item.project_name)}</span>
+              ${badge}
+              <span class="px-1.5 py-0.5 rounded bg-stone-200/70 dark:bg-slate-800 text-[10px] font-mono text-stone-600 dark:text-slate-300">${escapeHtml(item.category)}</span>
+            </div>
+            <p class="font-mono text-[11px] text-stone-500 dark:text-slate-400 truncate mt-0.5" title="${escapeHtml(item.path)}">${escapeHtml(item.path)}</p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <span class="font-semibold text-stone-700 dark:text-slate-200">${escapeHtml(item.size_human)}</span>
+            <button type="button" data-action="${isTrash ? 'keep' : 'trash'}" data-path="${escapeHtml(item.path)}" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${btnCls}">${isTrash ? 'Trash Selected' : 'Trash'}</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+    host.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-1">
+        <div class="flex items-center gap-1.5">
+          ${chip('all', 'All')}
+          ${chip('inactive', 'Inactive')}
+          ${chip('active', 'Active')}
+        </div>
+        <p class="text-[11px] text-stone-500 dark:text-slate-400">Active project artifacts remain trashable — tagged for clarity, never locked.</p>
+      </div>
+      ${rows || '<p class="text-sm text-stone-500 dark:text-slate-400 py-6 text-center">No project artifacts match this filter.</p>'}
+    `;
+  }
+
   function renderAll() {
     document.getElementById('scan-timestamp').textContent = state.analysis.scanned_at || 'Not scanned yet';
     document.getElementById('stat-files').textContent = String(state.analysis.total_files || 0);
@@ -330,6 +393,7 @@
     renderDuplicates();
     renderHuge();
     renderTree();
+    renderArtifacts();
     updateTrashButton();
   }
 
@@ -396,6 +460,13 @@
     const loupeBtn = e.target.closest('[data-loupe-group]');
     if (loupeBtn) {
       openLoupe(Number(loupeBtn.dataset.loupeGroup));
+      return;
+    }
+
+    const artifactFilterBtn = e.target.closest('[data-artifact-filter]');
+    if (artifactFilterBtn) {
+      state.artifactFilter = artifactFilterBtn.dataset.artifactFilter || 'all';
+      renderArtifacts();
       return;
     }
 

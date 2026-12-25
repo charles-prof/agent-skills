@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -19,12 +20,15 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from conversation_archiver import DEFAULT_DB_PATH as CONVERSATIONS_DB_PATH, query_conversations
 from projects_db import list_milestones, list_projects
 from storage_analyzer import load_storage_analysis
 from storage_scan import LATEST_SCAN_PATH, MANAGING_DIR, load_reclaimed_summary
 
 DASHBOARD_PATH = MANAGING_DIR / "dashboard.html"
 STORAGE_PAGE_PATH = MANAGING_DIR / "storage.html"
+CONVERSATIONS_PAGE_PATH = MANAGING_DIR / "conversations.html"
+ASSETS_OUT_DIR = MANAGING_DIR / "assets"
 PROJECTS_OUT_DIR = MANAGING_DIR / "projects"
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 
@@ -474,6 +478,43 @@ def build_storage_payload(items: list[dict[str, object]]) -> dict[str, list[obje
     }
 
 
+def build_artifact_sweep_items(
+    scan_items: list[dict[str, object]],
+    projects: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    """Tag reclaimable build/vendor artifacts with registry status for filtering.
+
+    Active projects stay trashable (never locked); the UI uses `registry_status`
+    so the user can filter between All, Inactive, and Active cleanly.
+    """
+    active_statuses = {"active", "in_progress", "at_risk", "overdue"}
+    tagged: list[dict[str, object]] = []
+    for item in scan_items:
+        item_path = str(item.get("path", ""))
+        matched = next(
+            (
+                p for p in projects
+                if p.get("path") and item_path.startswith(str(p["path"]).rstrip("/") + "/")
+            ),
+            None,
+        )
+        raw_status = str(matched.get("status", "")).lower() if matched else "unregistered"
+        is_active = bool(matched and raw_status in active_statuses)
+        tagged.append(
+            {
+                "path": item_path,
+                "category": str(item.get("category", "artifact")),
+                "size_bytes": int(item.get("size_bytes", 0)),
+                "size_human": str(item.get("size_human", "0 B")),
+                "project_name": str(matched["name"]) if matched else format_short_project_label(item_path, str(item.get("category", ""))),
+                "registry_status": "active" if is_active else "inactive",
+                "raw_status": raw_status,
+                "is_active": is_active,
+            }
+        )
+    return tagged
+
+
 def generate_dashboard() -> tuple[Path, int]:
     """
     Render `dashboard.html` and every `projects/<slug>.html` page in Read Mode.
@@ -532,6 +573,12 @@ def generate_dashboard() -> tuple[Path, int]:
 
     MANAGING_DIR.mkdir(parents=True, exist_ok=True)
     PROJECTS_OUT_DIR.mkdir(parents=True, exist_ok=True)
+    assets_src = TEMPLATES_DIR / "assets"
+    if assets_src.is_dir():
+        ASSETS_OUT_DIR.mkdir(parents=True, exist_ok=True)
+        for asset in assets_src.iterdir():
+            if asset.is_file():
+                shutil.copy2(asset, ASSETS_OUT_DIR / asset.name)
 
     overview_html = overview_tpl.render(
         stats=stats,
@@ -554,8 +601,14 @@ def generate_dashboard() -> tuple[Path, int]:
     storage_html = storage_tpl.render(
         analysis=analysis_data,
         analysis_json=json.dumps(analysis_data),
+        artifact_items_json=json.dumps(build_artifact_sweep_items(scan_items, projects)),
     )
     STORAGE_PAGE_PATH.write_text(storage_html, encoding="utf-8")
+
+    conv_tpl = env.get_template("conversations.html")
+    initial_convs = query_conversations(CONVERSATIONS_DB_PATH, limit=30, offset=0)
+    conv_html = conv_tpl.render(initial_payload_json=json.dumps(initial_convs))
+    CONVERSATIONS_PAGE_PATH.write_text(conv_html, encoding="utf-8")
 
     for p in projects:
         slug = str(p["slug"])

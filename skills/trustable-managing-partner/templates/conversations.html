@@ -1,0 +1,587 @@
+{% extends "base.html" %}
+{% set active_tab = 'conversations' %}
+{% block title %}Conversations Storyline — Trustable Managing Partner{% endblock %}
+{% block header_title %}AI Conversations Storyline{% endblock %}
+{% block header_sub %}Chronological project storylines, AI behavior audits, and safe non-destructive archiving.{% endblock %}
+
+{% block content %}
+<section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm mb-5 space-y-3">
+  <div class="flex flex-wrap items-center gap-2.5">
+    <input id="conv-search" type="search" placeholder="Search titles, topics (e.g. team-lab, deploy), or AI answers..."
+      class="flex-1 min-w-[240px] px-3.5 py-2 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+    <select id="project-filter" aria-label="Filter by project"
+      class="px-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950">
+      <option value="">All Projects</option>
+    </select>
+    <select id="status-filter" aria-label="Filter by status"
+      class="px-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950">
+      <option value="">All Statuses</option>
+      <option value="active">Active</option>
+      <option value="archived">Archived</option>
+    </select>
+    <div class="flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-1 text-xs">
+      <button type="button" data-group="project" class="grp-btn px-2.5 py-1 rounded-lg bg-slate-900 text-white dark:bg-slate-800 font-medium cursor-pointer">Project Storyline</button>
+      <button type="button" data-group="month" class="grp-btn px-2.5 py-1 rounded-lg text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800/60 cursor-pointer">By Month</button>
+    </div>
+  </div>
+  <div id="topic-strip" class="flex flex-wrap items-center gap-1.5 text-[11px]"></div>
+</section>
+
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+  <aside class="lg:col-span-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-sm">
+    <div class="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 pb-2.5 mb-2.5 border-b border-slate-200 dark:border-slate-800">
+      <span id="count-label" class="font-medium">0 threads</span>
+      <span id="highlight-hint" class="hidden text-[11px] text-emerald-600 dark:text-emerald-400">Highlighting related</span>
+    </div>
+    <div id="conv-list" class="space-y-4 max-h-[74vh] overflow-y-auto pr-1"></div>
+    <div id="list-footer" class="pt-3 mt-3 border-t border-slate-200 dark:border-slate-800 hidden">
+      <button id="load-more-threads" type="button"
+        class="w-full py-2 text-xs font-semibold rounded-xl border border-slate-300 dark:border-slate-700 hover:border-emerald-500 bg-slate-50 dark:bg-slate-950 cursor-pointer">
+        Load 30 more threads
+      </button>
+    </div>
+  </aside>
+
+  <section id="reader-pane" class="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 min-h-[74vh] shadow-sm">
+    <div class="text-sm text-slate-500 dark:text-slate-400 space-y-2">
+      <p class="font-medium text-slate-700 dark:text-slate-200">Select a conversation in the Project Storyline to inspect AI answers.</p>
+      <p class="text-xs">AI answers lead each turn with their active Agent, Skills, and Tools context, ASCII diagrams stay aligned, and related threads appear at the bottom for quick jump.</p>
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script id="initial-conversations-data" type="application/json">{{ initial_payload_json|safe }}</script>
+<script>
+  (function () {
+    const initialRaw = document.getElementById('initial-conversations-data');
+    let initialData = { items: [], total: 0, topics: [], projects: {} };
+    try {
+      initialData = JSON.parse((initialRaw && initialRaw.textContent) || '{}');
+    } catch (_) {}
+
+    const params = new URLSearchParams(window.location.search);
+    const state = {
+      items: initialData.items || [],
+      total: initialData.total || 0,
+      hasMore: Boolean(initialData.has_more),
+      offset: 0,
+      limit: 30,
+      topics: initialData.topics || [],
+      projects: initialData.projects || {},
+      groupBy: 'project',
+      activeId: params.get('id') || '',
+      selectedProject: params.get('project') || '',
+      selectedTopic: '',
+      activeThreadTags: [],
+      statusFilter: '',
+      query: params.get('q') || '',
+      turnOffset: 0,
+      turnLimit: 25,
+      contextFilter: '',
+      currentDetail: null,
+    };
+
+    const searchInput = document.getElementById('conv-search');
+    const projectSelect = document.getElementById('project-filter');
+    const statusSelect = document.getElementById('status-filter');
+    const topicStrip = document.getElementById('topic-strip');
+    const convList = document.getElementById('conv-list');
+    const countLabel = document.getElementById('count-label');
+    const highlightHint = document.getElementById('highlight-hint');
+    const listFooter = document.getElementById('list-footer');
+    const loadMoreBtn = document.getElementById('load-more-threads');
+    const readerPane = document.getElementById('reader-pane');
+
+    if (searchInput && state.query) searchInput.value = state.query;
+
+    function populateProjects() {
+      const seen = new Set(['']);
+      const opts = ['<option value="">All Projects</option>'];
+      Object.values(state.projects || {}).forEach(function (p) {
+        if (!p || !p.slug || seen.has(p.slug)) return;
+        seen.add(p.slug);
+        const selected = p.slug === state.selectedProject ? ' selected' : '';
+        opts.push('<option value="' + TmpUI.esc(p.slug) + '"' + selected + '>' + TmpUI.esc(p.name) + '</option>');
+      });
+      state.items.forEach(function (c) {
+        if (c.project_slug && !seen.has(c.project_slug)) {
+          seen.add(c.project_slug);
+          const selected = c.project_slug === state.selectedProject ? ' selected' : '';
+          opts.push('<option value="' + TmpUI.esc(c.project_slug) + '"' + selected + '>' + TmpUI.esc(c.project_slug) + '</option>');
+        }
+      });
+      projectSelect.innerHTML = opts.join('');
+    }
+
+    function renderTopics() {
+      if (!state.topics.length) {
+        topicStrip.innerHTML = '<span class="text-slate-400">Topics appear here after scanning transcripts.</span>';
+        return;
+      }
+      const chips = [
+        '<button type="button" data-topic="" class="topic-chip px-2.5 py-1 rounded-full border cursor-pointer ' +
+          (!state.selectedTopic
+            ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100 font-semibold'
+            : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300') +
+          '">All Topics</button>',
+      ];
+      state.topics.forEach(function (t) {
+        const style = TmpUI.topicStyle(t.name);
+        const active = state.selectedTopic === t.name;
+        chips.push(
+          '<button type="button" data-topic="' +
+            TmpUI.esc(t.name) +
+            '" class="topic-chip px-2.5 py-1 rounded-full border cursor-pointer transition ' +
+            style.pill +
+            (active ? ' ring-2 ring-emerald-500 font-semibold' : '') +
+            '">' +
+            TmpUI.esc(t.name) +
+            ' <span class="opacity-70">(' +
+            t.count +
+            ')</span></button>'
+        );
+      });
+      topicStrip.innerHTML = chips.join('');
+      topicStrip.querySelectorAll('.topic-chip').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const picked = btn.dataset.topic || '';
+          state.selectedTopic = state.selectedTopic === picked ? '' : picked;
+          renderTopics();
+          if (window.__TMP_WRITE_MODE__) {
+            fetchConversations(false);
+          } else {
+            renderList();
+          }
+        });
+      });
+    }
+
+    function renderProjectHeader(slug) {
+      const proj = (state.projects || {})[slug];
+      if (!proj) {
+        return '<div class="flex items-center justify-between mb-1.5 text-[11px] uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400"><span>' + TmpUI.esc(slug) + '</span></div>';
+      }
+      const milestoneBadges = (proj.milestones || []).slice(0, 3).map(function (m) {
+        const done = m.status === 'done';
+        return (
+          '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border ' +
+          (done
+            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+            : 'border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300') +
+          '">' +
+          (done ? '✓' : '●') +
+          ' ' +
+          TmpUI.esc(m.title.slice(0, 26)) +
+          (m.due_date ? ' · ' + TmpUI.esc(m.due_date) : '') +
+          '</span>'
+        );
+      }).join('');
+      return (
+        '<div class="mb-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 p-2.5">' +
+          '<div class="flex items-center justify-between gap-2">' +
+            '<a href="projects/' + TmpUI.esc(slug) + '.html" class="text-xs font-semibold text-slate-800 dark:text-slate-100 hover:text-emerald-500 truncate">' + TmpUI.esc(proj.name) + '</a>' +
+            (proj.timeline_target ? '<span class="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-300 font-medium">Due ' + TmpUI.esc(proj.timeline_target) + '</span>' : '') +
+          '</div>' +
+          (milestoneBadges ? '<div class="mt-1.5 flex flex-wrap gap-1">' + milestoneBadges + '</div>' : '') +
+        '</div>'
+      );
+    }
+
+    function matchColorForCard(conv) {
+      const targetTopic = state.selectedTopic || (state.activeThreadTags[0] || '');
+      if (!targetTopic) return null;
+      const tags = conv.tags || [];
+      if (!tags.includes(targetTopic)) return null;
+      return TmpUI.topicStyle(targetTopic);
+    }
+
+    function renderList() {
+      let visible = state.items.slice();
+      if (!window.__TMP_WRITE_MODE__) {
+        if (state.selectedProject) visible = visible.filter((c) => c.project_slug === state.selectedProject);
+        if (state.statusFilter) visible = visible.filter((c) => c.status === state.statusFilter);
+        if (state.selectedTopic) visible = visible.filter((c) => (c.tags || []).includes(state.selectedTopic));
+        if (state.query) {
+          const needle = state.query.toLowerCase();
+          visible = visible.filter((c) => (c.title + ' ' + c.project_slug + ' ' + (c.tags || []).join(' ')).toLowerCase().includes(needle));
+        }
+      }
+
+      const activeTag = state.selectedTopic || (state.activeThreadTags[0] || '');
+      if (highlightHint) {
+        if (activeTag) {
+          highlightHint.textContent = 'Color link: ' + activeTag;
+          highlightHint.classList.remove('hidden');
+        } else {
+          highlightHint.classList.add('hidden');
+        }
+      }
+
+      countLabel.textContent = 'Showing ' + visible.length + ' of ' + (window.__TMP_WRITE_MODE__ ? state.total : visible.length) + ' threads';
+      if (window.__TMP_WRITE_MODE__ && state.hasMore) {
+        listFooter.classList.remove('hidden');
+      } else {
+        listFooter.classList.add('hidden');
+      }
+
+      const groups = {};
+      visible.forEach(function (c) {
+        const key = state.groupBy === 'month' ? (c.month_bucket || 'Unknown') : (c.project_slug || 'general');
+        (groups[key] = groups[key] || []).push(c);
+      });
+
+      const html = Object.entries(groups).map(function ([groupKey, list]) {
+        const header = state.groupBy === 'project'
+          ? renderProjectHeader(groupKey)
+          : '<div class="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5 font-semibold">' + TmpUI.esc(groupKey) + ' (' + list.length + ')</div>';
+        const cards = list.map(function (c) {
+          const isActive = c.id === state.activeId;
+          const topicHighlight = matchColorForCard(c);
+          const borderCls = isActive
+            ? 'border-emerald-500 ring-1 ring-emerald-500/40 bg-emerald-500/5'
+            : topicHighlight
+              ? 'border-slate-200 dark:border-slate-800 ' + topicHighlight.border + ' ' + topicHighlight.tint
+              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700';
+          const tagChips = (c.tags || []).slice(0, 3).map(function (t) {
+            return '<span class="px-1.5 py-0.5 rounded border text-[10px] ' + TmpUI.topicStyle(t).pill + '">' + TmpUI.esc(t) + '</span>';
+          }).join('');
+          return (
+            '<button type="button" data-conv-id="' + TmpUI.esc(c.id) + '" class="conv-card w-full text-left p-3 rounded-xl border transition cursor-pointer ' + borderCls + '">' +
+              '<div class="flex items-start justify-between gap-2">' +
+                '<div class="font-medium text-sm leading-snug line-clamp-2">' + TmpUI.esc(c.title) + '</div>' +
+                '<span class="shrink-0 text-[10px] font-mono text-slate-400">' + TmpUI.esc(c.short_id || '') + '</span>' +
+              '</div>' +
+              (tagChips ? '<div class="mt-1.5 flex flex-wrap gap-1">' + tagChips + '</div>' : '') +
+              '<div class="mt-2 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">' +
+                '<span>' + TmpUI.esc(c.display_time) + '</span>' +
+                '<span>&middot;</span>' +
+                '<span>' + (c.turn_count || 0) + 't</span>' +
+                '<span class="ml-auto px-1.5 py-0.5 rounded-full text-[10px] font-medium ' +
+                  (c.status === 'archived'
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-amber-500/15 text-amber-700 dark:text-amber-300') +
+                  '">' + TmpUI.esc(c.status) + '</span>' +
+              '</div>' +
+            '</button>'
+          );
+        }).join('');
+        return '<div>' + header + '<div class="space-y-2 relative pl-1">' + cards + '</div></div>';
+      }).join('');
+
+      convList.innerHTML = html || '<p class="text-sm text-slate-500 p-2">No matching conversations.</p>';
+      convList.querySelectorAll('.conv-card').forEach(function (card) {
+        card.addEventListener('click', function () {
+          state.turnOffset = 0;
+          state.contextFilter = '';
+          openConversation(card.dataset.convId);
+        });
+      });
+    }
+
+    async function fetchConversations(append) {
+      if (!window.__TMP_WRITE_MODE__) {
+        renderList();
+        return;
+      }
+      if (!append) state.offset = 0;
+      const qs = new URLSearchParams({
+        limit: String(state.limit),
+        offset: String(state.offset),
+      });
+      if (state.query) qs.set('q', state.query);
+      if (state.selectedProject) qs.set('project', state.selectedProject);
+      if (state.selectedTopic) qs.set('topic', state.selectedTopic);
+      if (state.statusFilter) qs.set('status', state.statusFilter);
+
+      const res = await TmpUI.apiFetch('/api/conversations?' + qs.toString());
+      if (!res.ok) {
+        TmpUI.toast('Failed to load conversations', 'error');
+        return;
+      }
+      const d = res.data;
+      state.items = append ? state.items.concat(d.items || []) : (d.items || []);
+      state.total = d.total || 0;
+      state.hasMore = Boolean(d.has_more);
+      state.topics = d.topics || state.topics;
+      state.projects = d.projects || state.projects;
+      populateProjects();
+      renderTopics();
+      renderList();
+    }
+
+    async function openConversation(id) {
+      if (!id) return;
+      state.activeId = id;
+      if (!window.__TMP_WRITE_MODE__) {
+        const stub = state.items.find((x) => x.id === id);
+        readerPane.innerHTML = stub
+          ? '<div class="space-y-3"><h2 class="text-lg font-semibold">' + TmpUI.esc(stub.title) + '</h2><p class="text-sm text-slate-500">Read Mode preview: start Write Mode (`serve_dashboard.py`) to inspect full paginated AI answers, ASCII diagrams, FTS5 search jumps, and safe archiving.</p></div>'
+          : '';
+        return;
+      }
+      const qs = new URLSearchParams({
+        id: id,
+        turn_offset: String(state.turnOffset),
+        turn_limit: String(state.turnLimit),
+      });
+      if (state.query) qs.set('q', state.query);
+
+      const res = await TmpUI.apiFetch('/api/conversations/detail?' + qs.toString());
+      if (!res.ok || !res.data.conversation) {
+        TmpUI.toast(res.data.error || 'Could not load conversation', 'error');
+        return;
+      }
+      const c = res.data.conversation;
+      state.currentDetail = c;
+      state.activeThreadTags = c.tags || [];
+      renderList();
+      renderReader(c);
+      readerPane.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function renderReader(c) {
+      const proj = c.project;
+      const projBanner = proj
+        ? '<a href="projects/' + TmpUI.esc(proj.slug) + '.html" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20">' +
+            TmpUI.esc(proj.name) + (proj.timeline_target ? ' · Due ' + TmpUI.esc(proj.timeline_target) : '') + ' &rarr;</a>'
+        : '<span class="px-2.5 py-1 rounded-full text-xs border border-slate-300 dark:border-slate-700">' + TmpUI.esc(c.project_slug) + '</span>';
+
+      const actionBtn = c.status === 'archived'
+        ? '<button type="button" id="btn-restore-conv" class="px-3 py-1.5 text-xs font-semibold rounded-xl bg-amber-600 text-white hover:bg-amber-500 cursor-pointer">Restore</button>'
+        : '<button type="button" id="btn-archive-conv" class="px-3 py-1.5 text-xs font-semibold rounded-xl bg-emerald-600 text-white hover:bg-emerald-500 cursor-pointer">Archive Safely</button>';
+
+      const audit = c.ai_audit || { agents: {}, skills: {}, tools: {} };
+      const auditPills = []
+        .concat(Object.entries(audit.agents || {}).map(([k, v]) => ({ kind: 'agent', k, v, cls: 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/30' })))
+        .concat(Object.entries(audit.skills || {}).slice(0, 6).map(([k, v]) => ({ kind: 'skill', k, v, cls: 'bg-violet-500/10 text-violet-700 dark:text-violet-300 border-violet-500/30' })))
+        .concat(Object.entries(audit.tools || {}).slice(0, 6).map(([k, v]) => ({ kind: 'tool', k, v, cls: 'bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700' })));
+
+      const auditHtml = auditPills.map(function (p) {
+        const active = state.contextFilter === p.kind + ':' + p.k;
+        return '<button type="button" data-ctx="' + TmpUI.esc(p.kind + ':' + p.k) + '" class="ctx-audit-btn px-2 py-0.5 rounded-lg border text-[11px] cursor-pointer ' + p.cls + (active ? ' ring-2 ring-emerald-500 font-semibold' : '') + '">' +
+          TmpUI.esc(p.kind) + ': ' + TmpUI.esc(p.k) + ' (' + p.v + ')</button>';
+      }).join('') || '<span class="text-xs text-slate-400">No tool or skill metadata logged.</span>';
+
+      const outcomesHtml = (c.outcomes || []).length
+        ? '<ul class="space-y-1 text-xs text-slate-700 dark:text-slate-300 list-disc pl-4">' +
+            c.outcomes.map((o) => '<li>' + TmpUI.esc(o) + '</li>').join('') +
+          '</ul>'
+        : '<p class="text-xs text-slate-400">No milestone/decision highlights auto-detected in this thread.</p>';
+
+      const startTurn = c.total_turns ? c.turn_offset + 1 : 0;
+      const endTurn = Math.min(c.total_turns, c.turn_offset + (c.turns || []).length);
+      const jumpTargetPage = c.match_turn_index !== null && c.match_turn_index !== undefined
+        ? Math.floor(c.match_turn_index / state.turnLimit) * state.turnLimit
+        : null;
+      const pagerHtml = c.total_turns > state.turnLimit || jumpTargetPage !== null
+        ? '<div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-3 py-2 text-xs">' +
+            '<span>Turns <strong>' + startTurn + '–' + endTurn + '</strong> of <strong>' + c.total_turns + '</strong></span>' +
+            '<div class="flex items-center gap-2">' +
+              (jumpTargetPage !== null
+                ? '<button type="button" id="btn-jump-match" data-offset="' + jumpTargetPage + '" class="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-medium cursor-pointer">Jump to match (#' + (c.match_turn_index + 1) + ')</button>'
+                : '') +
+              (c.turn_offset > 0
+                ? '<button type="button" id="btn-prev-turns" class="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer">&larr; Prev 25</button>'
+                : '') +
+              (c.has_more_turns
+                ? '<button type="button" id="btn-next-turns" class="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer">Next 25 &rarr;</button>'
+                : '') +
+            '</div>' +
+          '</div>'
+        : '';
+
+      const filteredTurns = (c.turns || []).filter(function (t) {
+        if (!state.contextFilter) return true;
+        const [kind, val] = state.contextFilter.split(':');
+        const ctx = t.context || {};
+        if (kind === 'agent') return (ctx.agent || 'default') === val;
+        if (kind === 'skill') return (ctx.skills || []).includes(val);
+        if (kind === 'tool') return (ctx.tools || []).includes(val);
+        return true;
+      });
+
+      const turnsHtml = filteredTurns.map(function (t) {
+        const ctx = t.context || {};
+        const tools = (ctx.tools || []).join(', ') || 'none';
+        const skills = (ctx.skills || []).join(', ') || 'none';
+        const cleanPrompt = TmpUI.cleanUserPrompt(t.user_prompt);
+        const trace = t.trace
+          ? '<details class="mt-3 text-xs"><summary class="cursor-pointer font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200">Show technical trace</summary><pre class="ascii-safe mt-2 p-2.5 rounded-lg bg-slate-100 dark:bg-slate-950 text-[11px] max-h-60">' + TmpUI.esc(typeof t.trace === 'string' ? t.trace : JSON.stringify(t.trace, null, 2)) + '</pre></details>'
+          : '';
+        return (
+          '<div id="turn-' + t.turn_index + '" class="space-y-2">' +
+            (cleanPrompt
+              ? '<div class="text-xs px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800/70 text-slate-700 dark:text-slate-300">' +
+                  '<div class="font-semibold text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">You (#' + (t.turn_index + 1) + ')</div>' +
+                  '<div class="whitespace-pre-wrap break-words leading-relaxed text-slate-800 dark:text-slate-100">' + TmpUI.esc(cleanPrompt) + '</div>' +
+                '</div>'
+              : '') +
+            '<article class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 sm:p-5">' +
+              '<div class="mb-3 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">' +
+                '<span class="px-2 py-0.5 rounded-md bg-sky-500/10 text-sky-700 dark:text-sky-300 font-medium">Agent: ' + TmpUI.esc(ctx.agent || 'default') + '</span>' +
+                '<span class="px-2 py-0.5 rounded-md bg-violet-500/10 text-violet-700 dark:text-violet-300">Skills: ' + TmpUI.esc(skills) + '</span>' +
+                '<span class="px-2 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-800">Tools: ' + TmpUI.esc(tools) + '</span>' +
+                '<button type="button" data-save-turn="' + t.turn_index + '" class="save-mem-btn ml-auto px-2.5 py-0.5 rounded-md border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 font-medium cursor-pointer">+ Save to Partner Memory</button>' +
+              '</div>' +
+              '<div class="prose-answer text-slate-800 dark:text-slate-200">' + TmpUI.renderRichText(t.ai_answer) + '</div>' +
+              trace +
+            '</article>' +
+          '</div>'
+        );
+      }).join('');
+
+      const relatedHtml = (c.related_threads || []).length
+        ? '<footer class="mt-6 pt-4 border-t border-slate-200 dark:border-slate-800">' +
+            '<h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2.5">Related Conversations (Quick Jump)</h3>' +
+            '<div class="flex flex-wrap gap-2">' +
+              c.related_threads.map(function (r) {
+                const style = TmpUI.topicStyle(r.shared_topic);
+                return '<button type="button" data-jump-id="' + TmpUI.esc(r.id) + '" class="rel-jump-btn text-left px-3 py-1.5 rounded-xl border text-xs transition hover:ring-1 hover:ring-emerald-500 cursor-pointer ' + style.pill + '">' +
+                  '<span class="font-mono font-semibold mr-1">' + TmpUI.esc(r.short_id) + '</span>' +
+                  '<span class="font-medium">' + TmpUI.esc(r.title.slice(0, 46)) + '</span>' +
+                  '<span class="block text-[10px] opacity-75">' + TmpUI.esc(r.display_time) + ' · ' + TmpUI.esc(r.shared_topic) + '</span>' +
+                '</button>';
+              }).join('') +
+            '</div>' +
+          '</footer>'
+        : '';
+
+      readerPane.innerHTML =
+        '<div class="space-y-4">' +
+          '<div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">' +
+            '<div class="space-y-1.5">' +
+              '<div class="flex flex-wrap items-center gap-2">' + projBanner + '<span class="font-mono text-xs text-slate-400">' + TmpUI.esc(c.short_id) + '</span><span class="text-xs text-slate-500">' + TmpUI.esc(c.display_time) + '</span></div>' +
+              '<h2 class="text-lg sm:text-xl font-bold leading-snug">' + TmpUI.esc(c.title) + '</h2>' +
+            '</div>' +
+            '<div class="flex items-center gap-2">' + actionBtn + '</div>' +
+          '</div>' +
+          '<div class="grid grid-cols-1 md:grid-cols-2 gap-3">' +
+            '<div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5">' +
+              '<h3 class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">Key Decisions &amp; Outcomes</h3>' +
+              outcomesHtml +
+            '</div>' +
+            '<div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5">' +
+              '<h3 class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">AI Behavior Audit (click to filter)</h3>' +
+              '<div class="flex flex-wrap gap-1.5">' + auditHtml + '</div>' +
+            '</div>' +
+          '</div>' +
+          pagerHtml +
+          '<div class="space-y-4">' + (turnsHtml || '<p class="text-sm text-slate-500">No turns match the current context filter.</p>') + '</div>' +
+          pagerHtml +
+          relatedHtml +
+        '</div>';
+
+      const archiveBtn = document.getElementById('btn-archive-conv');
+      if (archiveBtn) archiveBtn.onclick = () => mutateStatus('archive', c.id);
+      const restoreBtn = document.getElementById('btn-restore-conv');
+      if (restoreBtn) restoreBtn.onclick = () => mutateStatus('restore', c.id);
+
+      const prevBtn = document.getElementById('btn-prev-turns');
+      if (prevBtn) prevBtn.onclick = () => { state.turnOffset = Math.max(0, state.turnOffset - state.turnLimit); openConversation(c.id); };
+      const nextBtn = document.getElementById('btn-next-turns');
+      if (nextBtn) nextBtn.onclick = () => { state.turnOffset += state.turnLimit; openConversation(c.id); };
+      const jumpMatchBtn = document.getElementById('btn-jump-match');
+      if (jumpMatchBtn) jumpMatchBtn.onclick = () => { state.turnOffset = Number(jumpMatchBtn.dataset.offset || 0); openConversation(c.id); };
+
+      readerPane.querySelectorAll('.ctx-audit-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const val = btn.dataset.ctx;
+          state.contextFilter = state.contextFilter === val ? '' : val;
+          renderReader(c);
+        });
+      });
+
+      readerPane.querySelectorAll('.rel-jump-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          state.turnOffset = 0;
+          state.contextFilter = '';
+          openConversation(btn.dataset.jumpId);
+        });
+      });
+
+      readerPane.querySelectorAll('.save-mem-btn').forEach(function (btn) {
+        btn.addEventListener('click', async function () {
+          const tidx = Number(btn.dataset.saveTurn);
+          const turn = (c.turns || []).find((x) => x.turn_index === tidx);
+          if (!turn) return;
+          const summary = (turn.ai_answer || '').replace(/\s+/g, ' ').trim().slice(0, 280);
+          const topic = ((c.tags && c.tags[0]) || c.project_slug || 'conversation-win').toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+          const res = await TmpUI.apiFetch('/api/conversations/remember', {
+            method: 'POST',
+            body: {
+              id: c.id,
+              turn_index: tidx,
+              topic: topic,
+              emotion: 'trust',
+              summary: summary,
+              why: 'Saved from Conversations Storyline (' + c.title.slice(0, 60) + ')',
+              project_path: proj ? proj.path : '',
+            },
+          });
+          if (res.ok) {
+            TmpUI.toast('Saved insight to Partner Memory', 'success');
+          } else {
+            TmpUI.toast(res.data.error || 'Could not save memory', 'error');
+          }
+        });
+      });
+    }
+
+    async function mutateStatus(action, id) {
+      const res = await TmpUI.apiFetch('/api/conversations/' + action, {
+        method: 'POST',
+        body: { id: id },
+      });
+      if (res.ok) {
+        TmpUI.toast(action === 'archive' ? 'Safely archived with secret redaction' : 'Restored to active', 'success');
+        await fetchConversations(false);
+        await openConversation(id);
+      } else {
+        TmpUI.toast(res.data.error || 'Action failed', 'error');
+      }
+    }
+
+    let timer;
+    searchInput.addEventListener('input', function () {
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        state.query = searchInput.value.trim();
+        fetchConversations(false);
+      }, 220);
+    });
+    projectSelect.addEventListener('change', function () {
+      state.selectedProject = projectSelect.value;
+      fetchConversations(false);
+    });
+    statusSelect.addEventListener('change', function () {
+      state.statusFilter = statusSelect.value;
+      fetchConversations(false);
+    });
+    loadMoreBtn.addEventListener('click', function () {
+      state.offset += state.limit;
+      fetchConversations(true);
+    });
+    document.querySelectorAll('.grp-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.groupBy = btn.dataset.group;
+        document.querySelectorAll('.grp-btn').forEach(function (b) {
+          b.className = 'grp-btn px-2.5 py-1 rounded-lg text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800/60 cursor-pointer';
+        });
+        btn.className = 'grp-btn px-2.5 py-1 rounded-lg bg-slate-900 text-white dark:bg-slate-800 font-medium cursor-pointer';
+        renderList();
+      });
+    });
+
+    populateProjects();
+    renderTopics();
+    renderList();
+
+    window.addEventListener('tmp:write-mode', function () {
+      fetchConversations(false);
+      if (state.activeId) openConversation(state.activeId);
+    });
+  })();
+</script>
+{% endblock %}

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% set active_tab = 'projects' %}
 {% block title %}Project &amp; Reward Dashboard — Trustable Managing Partner{% endblock %}
 {% block head_assets %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
@@ -74,21 +75,23 @@
       </h3>
       <div class="flex-1 overflow-y-auto overscroll-contain space-y-2.5 pr-1">
         {% for p in col.projects %}
-        <a href="projects/{{ p.slug }}.html"
-           data-slug="{{ p.slug }}"
+        <div data-slug="{{ p.slug }}"
            data-status="{{ p.kanban_group }}"
            data-search="{{ (p.name ~ ' ' ~ p.slug ~ ' ' ~ p.purpose ~ ' ' ~ p.career_reward ~ ' ' ~ p.social_reward ~ ' ' ~ p.personal_motivation)|lower }}"
            class="p-card block rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 hover:border-emerald-500 hover:-translate-y-0.5 transition">
-          <div class="font-semibold text-sm mb-1">{{ p.name }}</div>
-          <p class="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 mb-2">{{ p.purpose }}</p>
+          <a href="projects/{{ p.slug }}.html" class="block">
+            <div class="font-semibold text-sm mb-1 hover:text-emerald-600 dark:hover:text-emerald-400">{{ p.name }}</div>
+            <p class="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 mb-2">{{ p.purpose }}</p>
+          </a>
           <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
             <span class="px-2 py-0.5 rounded-full font-semibold {{ p.risk_tailwind }}">{{ p.deadline_label }}</span>
             <span class="text-slate-500">{{ p.milestone_done }}/{{ p.milestone_total }} steps</span>
             {% if p.collision_count > 0 %}
             <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300 font-semibold">{{ p.collision_count }} overlap</span>
             {% endif %}
+            <a href="conversations.html?project={{ p.slug }}" class="ml-auto text-[11px] font-medium text-emerald-600 dark:text-emerald-400 hover:underline">Storyline &rarr;</a>
           </div>
-        </a>
+        </div>
         {% else %}
         <p class="text-xs text-slate-400 italic">Nothing here right now.</p>
         {% endfor %}

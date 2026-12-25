@@ -1,4 +1,6 @@
 {% extends "base.html" %}
+{% set root_prefix = '../' %}
+{% set active_tab = 'projects' %}
 {% block title %}{{ project.name }} — Trustable Managing Partner{% endblock %}
 {% block header_title %}{{ project.name }}{% endblock %}
 {% block header_sub %}{{ project.purpose or 'Dedicated project view — calm, clear, and focused.' }}{% endblock %}
@@ -9,6 +11,7 @@
 {% endif %}
 {% endblock %}
 {% block nav_links %}
+  <a href="../conversations.html?project={{ project.slug }}" class="px-3 py-1.5 rounded-lg text-xs font-medium border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20">Storyline &rarr;</a>
   <a href="../dashboard.html" class="px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-emerald-500">&larr; Back to Overview</a>
 {% endblock %}
 
