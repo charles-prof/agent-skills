@@ -48,8 +48,8 @@ def validate(folder: Path, key: str) -> str:
 
 class Releases:
     def __init__(self, state: Path, skills: Path):
-        self.skills = skills
-        self.archive = state / "releases" / hashlib.sha256(os.fsencode(skills)).hexdigest()
+        self.skills = skills.resolve()
+        self.archive = state / "releases" / hashlib.sha256(os.fsencode(self.skills)).hexdigest()
 
     def current(self, key: str) -> tuple[str, str | None]:
         target = self.skills / NAMES[key]

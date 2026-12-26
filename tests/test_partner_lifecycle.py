@@ -75,6 +75,35 @@ class LifecycleTests(unittest.TestCase):
         self.run_task("rollback", "tip", apply=True)
         self.assertEqual(target.read_bytes(), original)
 
+    def test_tip_first_and_modified_release(self):
+        self.install("tip")
+        self.assertEqual(self.core.status()["partners"]["tmp"], "absent")
+        self.install("tmp")
+        path = self.core.releases.skills / NAMES["tip"] / "SKILL.md"
+        path.write_text("manual change")
+        with self.assertRaises(ValueError):
+            self.run_task("upgrade", "tip", source=ROOT, apply=True)
+        self.assertEqual(path.read_text(), "manual change")
+        self.assertFalse(self.core.status()["ok"])
+
+    def test_failed_activation_restores_old_release(self):
+        self.install("tip")
+        source = self.home / "new"
+        relative = Path("engineering/collaboration") / NAMES["tip"]
+        shutil.copytree(ROOT / relative, source / relative)
+        (source / relative / "SKILL.md").write_text("updated")
+        rename = Path.rename
+
+        def interrupt(path, target):
+            if path.name == "new":
+                raise OSError("simulated activation failure")
+            return rename(path, target)
+
+        with patch.object(Path, "rename", interrupt), self.assertRaises(OSError):
+            self.run_task("upgrade", "tip", source=source, apply=True)
+        active = self.core.releases.skills / NAMES["tip"]
+        self.assertEqual((active / "SKILL.md").read_bytes(), (ROOT / relative / "SKILL.md").read_bytes())
+
     def test_unmanaged_and_incompatible(self):
         target = self.core.releases.skills / NAMES["tip"]
         target.mkdir(parents=True)

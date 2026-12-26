@@ -102,6 +102,13 @@ class Lifecycle:
             raise ValueError("Invalid last check")
         return {"hours": config["hours"], "last": last}
 
+    @staticmethod
+    def due(config):
+        last = config["last"]
+        return bool(config["hours"]) and (
+            not last or (now() - datetime.fromisoformat(last)).total_seconds() >= config["hours"] * 3600
+        )
+
     def save_schedule(self, config):
         temp = self.state / "schedule.tmp"
         temp.write_text(json.dumps(config))
@@ -120,8 +127,13 @@ class Lifecycle:
             subject = "doctor"
         elif subject not in self.paths:
             raise ValueError("Select a configured store. Episodes require --project.")
-        if action == "tick" and not self.schedule()["hours"]:
-            return {"scheduled": False, "ran": False}
+        if action == "tick":
+            # Polling frequently must not fill the audit log with idle checks.
+            config = self.schedule()
+            if not config["hours"]:
+                return {"scheduled": False, "ran": False}
+            if not self.due(config):
+                return {"due": False, "ran": False}
         options = (action, subject, apply, source, bundle, destination, hours)
         if not apply:
             return {"mode": "preview", **self._execute(*options)}
@@ -146,9 +158,7 @@ class Lifecycle:
             return config
         if action == "tick":
             config = self.schedule()
-            last = config["last"]
-            due = bool(config["hours"]) and (not last or
-                (now() - datetime.fromisoformat(last)).total_seconds() >= config["hours"] * 3600)
+            due = self.due(config)
             if not due or not apply:
                 return {"due": due, "ran": False}
             result = self.status(deep=True)
