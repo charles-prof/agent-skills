@@ -15,8 +15,10 @@ import hashlib
 import json
 import os
 import shutil
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 MANAGING_DIR = Path.home() / ".agents" / "managing-partner"
 LATEST_SCAN_PATH = MANAGING_DIR / "storage_scan.json"
@@ -193,29 +195,414 @@ def quick_file_hash(file_path: Path) -> str:
     return digest.hexdigest()
 
 
-def quarantine_paths(paths: list[str]) -> list[dict[str, str]]:
+def _atomic_write_json(target: Path, payload: dict[str, Any]) -> None:
     """
-    Move explicitly approved paths into a timestamped Trash/quarantine folder.
+    Persist JSON atomically via a sibling temp file and os.replace().
 
-    This keeps cleanup reversible — permanent removal is a separate explicit step.
+    Prevents truncated or half-written quarantine journals if execution stops mid-move.
     """
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    batch_dir = TRASH_ROOT / timestamp
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
+    tmp_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp_path, target)
+
+
+def _unique_batch_dir(trash_root: Path) -> tuple[str, Path]:
+    """Allocate a unique, collision-free quarantine batch identifier and directory."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    batch_id = f"{stamp}_{uuid.uuid4().hex[:6]}"
+    batch_dir = trash_root / batch_id
+    while batch_dir.exists():
+        batch_id = f"{stamp}_{uuid.uuid4().hex[:6]}"
+        batch_dir = trash_root / batch_id
     batch_dir.mkdir(parents=True, exist_ok=True)
-    moved: list[dict[str, str]] = []
+    return batch_id, batch_dir
+
+
+def _noncolliding_dest(target_dir: Path, name: str, tag: str = "") -> Path:
+    """
+    Return a unique destination path inside `target_dir` without overwriting existing entries.
+
+    Preserves file extensions cleanly (e.g. `clip.restored_1.mp4`) when `tag` is provided.
+    """
+    probe = Path(name)
+    base_name = f"{probe.stem}{tag}{probe.suffix}" if tag and probe.suffix else f"{name}{tag}"
+    candidate = target_dir / base_name
+    counter = 1
+    while candidate.exists():
+        if tag:
+            alt = f"{probe.stem}{tag}_{counter}{probe.suffix}" if probe.suffix else f"{name}{tag}_{counter}"
+        else:
+            alt = f"{probe.stem}_{counter}{probe.suffix}" if probe.suffix else f"{name}_{counter}"
+        candidate = target_dir / alt
+        counter += 1
+    return candidate
+
+
+def _measure_entry_bytes(target: Path) -> int:
+    """Return exact byte footprint for a regular file or directory tree."""
+    try:
+        if target.is_file():
+            return int(target.stat().st_size)
+        if target.is_dir():
+            return directory_size_bytes(target)
+    except OSError:
+        return 0
+    return 0
+
+
+def quarantine_items(
+    paths: list[str],
+    trash_root: Path | None = None,
+    allow_dirs: bool = True,
+) -> dict[str, Any]:
+    """
+    Move approved files or folders into a journaled, crash-safe quarantine batch.
+
+    Writes an intent journal (`manifest.json`) BEFORE moving any item, updates each
+    item status atomically after every move, and records enough metadata for exact or
+    collision-safe restoration even after mid-batch interruption.
+    """
+    effective_trash = trash_root or TRASH_ROOT
+    resolved_candidates: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+    seen: set[Path] = set()
 
     for raw in paths:
         src = Path(raw).expanduser().resolve()
-        if not src.exists():
+        if src in seen:
             continue
-        dest = batch_dir / src.name
+        seen.add(src)
+        if not src.exists():
+            skipped.append({"path": raw, "reason": "Missing path"})
+            continue
+        if not allow_dirs and not src.is_file():
+            skipped.append({"path": raw, "reason": "Missing or not a file"})
+            continue
+        resolved_candidates.append(
+            {
+                "src": src,
+                "kind": "dir" if src.is_dir() else "file",
+                "size_bytes": _measure_entry_bytes(src),
+            }
+        )
+
+    if not resolved_candidates:
+        return {
+            "ok": True,
+            "batch_id": "",
+            "batch_dir": "",
+            "status": "noop",
+            "moved_count": 0,
+            "skipped_count": len(skipped),
+            "total_bytes": 0,
+            "total_human": human_size(0),
+            "moved": [],
+            "skipped": skipped,
+        }
+
+    batch_id, batch_dir = _unique_batch_dir(effective_trash)
+    manifest_path = batch_dir / "manifest.json"
+    reserved_names: set[Path] = set()
+    journal_items: list[dict[str, Any]] = []
+
+    for idx, entry in enumerate(resolved_candidates, start=1):
+        src: Path = entry["src"]
+        dest = _noncolliding_dest(batch_dir, src.name)
         counter = 1
-        while dest.exists():
-            dest = batch_dir / f"{src.name}_{counter}"
+        while dest in reserved_names:
+            probe = Path(src.name)
+            alt = f"{probe.stem}_{counter}{probe.suffix}" if probe.suffix else f"{src.name}_{counter}"
+            dest = batch_dir / alt
             counter += 1
-        shutil.move(str(src), str(dest))
-        moved.append({"from": str(src), "to": str(dest)})
-    return moved
+        reserved_names.add(dest)
+        journal_items.append(
+            {
+                "id": f"item_{idx}",
+                "original": str(src),
+                "quarantined": str(dest),
+                "kind": entry["kind"],
+                "size_bytes": int(entry["size_bytes"]),
+                "status": "planned",
+                "error": "",
+            }
+        )
+
+    manifest: dict[str, Any] = {
+        "schema_version": 2,
+        "batch_id": batch_id,
+        "timestamp": batch_id,
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "status": "in_progress",
+        "items": journal_items,
+        "moved": [],
+        "skipped": list(skipped),
+        "total_bytes": 0,
+        "total_human": human_size(0),
+    }
+    # Write the pre-move intent journal BEFORE mutating the filesystem.
+    _atomic_write_json(manifest_path, manifest)
+
+    moved: list[dict[str, Any]] = []
+    failed_count = 0
+    total_bytes = 0
+
+    for item in journal_items:
+        src = Path(item["original"])
+        dest = Path(item["quarantined"])
+        try:
+            shutil.move(str(src), str(dest))
+            item["status"] = "moved"
+            total_bytes += int(item["size_bytes"])
+            moved.append(
+                {
+                    "id": item["id"],
+                    "original": item["original"],
+                    "quarantined": item["quarantined"],
+                    "kind": item["kind"],
+                    "size_bytes": int(item["size_bytes"]),
+                }
+            )
+        except OSError as exc:
+            item["status"] = "failed"
+            item["error"] = str(exc)
+            failed_count += 1
+            skipped.append({"path": item["original"], "reason": str(exc)})
+        manifest["moved"] = list(moved)
+        manifest["skipped"] = list(skipped)
+        manifest["total_bytes"] = total_bytes
+        manifest["total_human"] = human_size(total_bytes)
+        _atomic_write_json(manifest_path, manifest)
+
+    if moved and failed_count == 0:
+        manifest["status"] = "committed"
+    elif moved and failed_count > 0:
+        manifest["status"] = "partial"
+    else:
+        manifest["status"] = "failed"
+    _atomic_write_json(manifest_path, manifest)
+
+    return {
+        "ok": True,
+        "batch_id": batch_id,
+        "batch_dir": str(batch_dir),
+        "status": manifest["status"],
+        "moved_count": len(moved),
+        "skipped_count": len(skipped),
+        "total_bytes": total_bytes,
+        "total_human": human_size(total_bytes),
+        "moved": moved,
+        "skipped": skipped,
+    }
+
+
+def recover_interrupted_batch(batch_dir: Path) -> dict[str, Any]:
+    """
+    Reconcile an interrupted quarantine batch manifest with actual filesystem paths.
+
+    Inspects every journaled item and updates planned entries to `moved`, `not_moved`,
+    or `missing` based on what currently exists inside `batch_dir` vs `original`.
+    """
+    manifest_path = batch_dir / "manifest.json"
+    if not manifest_path.exists():
+        raise FileNotFoundError(f"Quarantine manifest not found: {manifest_path}")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    items = list(manifest.get("items") or [])
+    moved: list[dict[str, Any]] = []
+    pending_count = 0
+    restored_count = 0
+    total_bytes = 0
+
+    for item in items:
+        orig = Path(item["original"])
+        quar = Path(item["quarantined"])
+        cur_status = str(item.get("status") or "planned")
+        if cur_status == "restored":
+            restored_count += 1
+            continue
+        if quar.exists():
+            item["status"] = "moved"
+            total_bytes += int(item.get("size_bytes") or 0)
+            moved.append(
+                {
+                    "id": item.get("id", ""),
+                    "original": item["original"],
+                    "quarantined": item["quarantined"],
+                    "kind": item.get("kind", "file"),
+                    "size_bytes": int(item.get("size_bytes") or 0),
+                }
+            )
+        elif orig.exists():
+            item["status"] = "not_moved"
+            pending_count += 1
+        elif cur_status != "failed":
+            item["status"] = "missing"
+
+    if moved and pending_count > 0:
+        manifest["status"] = "partial"
+    elif moved and pending_count == 0 and restored_count == 0:
+        manifest["status"] = "committed"
+    elif restored_count > 0 and not moved:
+        manifest["status"] = "restored"
+    elif restored_count > 0 and moved:
+        manifest["status"] = "partial_restored"
+    elif pending_count > 0:
+        manifest["status"] = "interrupted_noop"
+
+    manifest["moved"] = moved
+    manifest["total_bytes"] = total_bytes
+    manifest["total_human"] = human_size(total_bytes)
+    _atomic_write_json(manifest_path, manifest)
+
+    return {
+        "batch_id": str(manifest.get("batch_id") or batch_dir.name),
+        "batch_dir": str(batch_dir),
+        "status": str(manifest["status"]),
+        "moved_count": len(moved),
+        "pending_count": pending_count,
+        "restored_count": restored_count,
+        "total_bytes": total_bytes,
+        "total_human": human_size(total_bytes),
+    }
+
+
+def list_quarantine_batches(trash_root: Path | None = None) -> list[dict[str, Any]]:
+    """Return newest-first summary metadata for all journaled quarantine batches."""
+    effective_trash = trash_root or TRASH_ROOT
+    if not effective_trash.exists():
+        return []
+    batches: list[dict[str, Any]] = []
+    for entry in sorted(effective_trash.iterdir(), key=lambda p: p.name, reverse=True):
+        manifest_path = entry / "manifest.json"
+        if not entry.is_dir() or not manifest_path.exists():
+            continue
+        try:
+            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        items = list(data.get("items") or [])
+        moved_count = sum(1 for i in items if i.get("status") == "moved")
+        pending_count = sum(1 for i in items if i.get("status") in ("planned", "not_moved"))
+        restored_count = sum(1 for i in items if i.get("status") == "restored")
+        batches.append(
+            {
+                "batch_id": str(data.get("batch_id") or entry.name),
+                "batch_dir": str(entry),
+                "created_at": str(data.get("created_at") or data.get("timestamp") or ""),
+                "status": str(data.get("status") or "unknown"),
+                "item_count": len(items),
+                "moved_count": moved_count,
+                "pending_count": pending_count,
+                "restored_count": restored_count,
+                "total_bytes": int(data.get("total_bytes") or 0),
+                "total_human": str(data.get("total_human") or human_size(int(data.get("total_bytes") or 0))),
+            }
+        )
+    return batches
+
+
+def restore_quarantine_batch(
+    batch_id_or_path: str,
+    trash_root: Path | None = None,
+    conflict_policy: str = "rename",
+) -> dict[str, Any]:
+    """
+    Restore quarantined files or folders back safely without clobbering newer files.
+
+    Reconciles any interrupted batch state first, then moves each available quarantined
+    entry back to `original` (or `<stem>.restored_<n><ext>` when `original` already exists
+    and `conflict_policy == 'rename'`).
+    """
+    effective_trash = (trash_root or TRASH_ROOT).resolve()
+    raw = str(batch_id_or_path or "").strip()
+    if not raw:
+        raise ValueError("Batch id or directory is required.")
+
+    candidate = Path(raw)
+    if candidate.is_absolute():
+        batch_dir = candidate.resolve()
+    else:
+        if "/" in raw or "\\" in raw or raw in (".", ".."):
+            raise ValueError("Batch id must be a single directory name.")
+        batch_dir = (effective_trash / raw).resolve()
+
+    if not batch_dir.is_relative_to(effective_trash):
+        raise ValueError("Batch path escapes configured quarantine directory.")
+    if not (batch_dir / "manifest.json").exists():
+        raise FileNotFoundError(f"No quarantine manifest found in {batch_dir}")
+
+    # Reconcile first so crashes right after shutil.move() are still restorable.
+    recover_interrupted_batch(batch_dir)
+    manifest_path = batch_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    restored: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+    collision_count = 0
+
+    for item in manifest.get("items") or []:
+        if item.get("status") != "moved":
+            continue
+        quar = Path(item["quarantined"])
+        orig = Path(item["original"])
+        if not quar.exists():
+            item["status"] = "missing"
+            skipped.append({"path": item["original"], "reason": "Quarantined copy missing"})
+            continue
+
+        orig.parent.mkdir(parents=True, exist_ok=True)
+        has_collision = orig.exists()
+        if has_collision and conflict_policy == "skip":
+            item["status"] = "conflict_skipped"
+            skipped.append({"path": str(orig), "reason": "Destination already exists (conflict_policy=skip)"})
+            continue
+
+        if has_collision:
+            collision_count += 1
+            dest = _noncolliding_dest(orig.parent, orig.name, tag=".restored")
+        else:
+            dest = orig
+
+        shutil.move(str(quar), str(dest))
+        item["status"] = "restored"
+        item["restored_to"] = str(dest)
+        item["collision"] = has_collision
+        restored.append(
+            {
+                "id": item.get("id", ""),
+                "original": str(orig),
+                "restored_to": str(dest),
+                "collision": has_collision,
+            }
+        )
+
+    remaining_moved = sum(1 for i in manifest.get("items") or [] if i.get("status") in ("moved", "conflict_skipped"))
+    manifest["status"] = "restored" if remaining_moved == 0 else "partial_restored"
+    manifest["restored_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    _atomic_write_json(manifest_path, manifest)
+
+    return {
+        "ok": True,
+        "batch_id": str(manifest.get("batch_id") or batch_dir.name),
+        "batch_dir": str(batch_dir),
+        "status": manifest["status"],
+        "restored_count": len(restored),
+        "collision_count": collision_count,
+        "skipped_count": len(skipped),
+        "restored": restored,
+        "skipped": skipped,
+    }
+
+
+def quarantine_paths(paths: list[str], trash_root: Path | None = None) -> list[dict[str, str]]:
+    """
+    Move explicitly approved paths into a journaled Trash/quarantine batch.
+
+    Delegates to the unified crash-safe quarantine engine so folder sweeps and file
+    curation share identical intent journaling and restore safety.
+    """
+    result = quarantine_items(paths, trash_root=trash_root, allow_dirs=True)
+    return [{"from": item["original"], "to": item["quarantined"]} for item in result["moved"]]
 
 
 def main() -> int:
@@ -233,6 +620,17 @@ def main() -> int:
     r_parser = sub.add_parser("record", help="Log a reclaimed disk-space win for achievements")
     r_parser.add_argument("--gb", type=float, required=True, help="Gigabytes reclaimed")
     r_parser.add_argument("--note", default="Manual cleanup", help="Short note describing the win")
+
+    sub.add_parser("batches", help="List journaled quarantine batches and any interrupted batches")
+
+    restore_p = sub.add_parser("restore", help="Restore a quarantined batch without overwriting newer files")
+    restore_p.add_argument("--batch", required=True, help="Batch ID or full batch path inside Trash")
+    restore_p.add_argument(
+        "--on-conflict",
+        choices=("rename", "skip"),
+        default="rename",
+        help="How to handle files whose original path already exists again (default: rename)",
+    )
 
     args = parser.parse_args()
 
@@ -264,6 +662,27 @@ def main() -> int:
         print(
             f"Recorded +{args.gb:.2f} GB ({args.note}) -> "
             f"All-time: {summary['total_gb']:.2f} GB | Badge: {summary['badge']}"
+        )
+        return 0
+
+    if args.command == "batches":
+        batches = list_quarantine_batches()
+        if not batches:
+            print(f"No quarantine batches found in {TRASH_ROOT}")
+            return 0
+        for b in batches:
+            print(
+                f"- {b['batch_id']} [{b['status']}] "
+                f"moved={b['moved_count']} pending={b['pending_count']} restored={b['restored_count']} "
+                f"({b['total_human']})"
+            )
+        return 0
+
+    if args.command == "restore":
+        summary = restore_quarantine_batch(args.batch, conflict_policy=args.on_conflict)
+        print(
+            f"Restored {summary['restored_count']} item(s) from {summary['batch_id']} "
+            f"(collisions={summary['collision_count']}, status={summary['status']})"
         )
         return 0
 

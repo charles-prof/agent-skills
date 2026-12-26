@@ -17,7 +17,6 @@ import hashlib
 import json
 import os
 import platform
-import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,7 +29,7 @@ from storage_profile import (
     save_storage_profile,
     score_keep_priority,
 )
-from storage_scan import MANAGING_DIR
+from storage_scan import MANAGING_DIR, quarantine_items
 
 TRASH_DIR = MANAGING_DIR / "trash"
 ANALYSIS_PATH = MANAGING_DIR / "storage_analysis.json"
@@ -394,61 +393,17 @@ def load_storage_analysis() -> dict[str, Any]:
         data = json.loads(ANALYSIS_PATH.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except (json.JSONDecodeError, OSError):
-        return load_storage_analysis.__defaults__ or {}
+        return {}
 
 
 def quarantine_files(paths: list[str], trash_root: Path = TRASH_DIR) -> dict[str, Any]:
     """
-    Move explicitly selected files to `~/.agents/managing-partner/trash/<timestamp>/`.
+    Move explicitly selected files to `~/.agents/managing-partner/trash/<batch_id>/`.
 
-    Never permanently deletes files. Every move is recorded inside a manifest JSON
-    alongside the quarantined files so the user can restore them anytime.
+    Delegates directly to `storage_scan.quarantine_items` so file curation shares
+    the unified crash-safe intent journal and collision-safe restore pipeline.
     """
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    batch_dir = trash_root / timestamp
-    moved: list[dict[str, Any]] = []
-    skipped: list[dict[str, str]] = []
-    total_bytes = 0
-
-    for raw in paths:
-        src = Path(raw).expanduser().resolve()
-        if not src.exists() or not src.is_file():
-            skipped.append({"path": raw, "reason": "Missing or not a file"})
-            continue
-        batch_dir.mkdir(parents=True, exist_ok=True)
-        dest = batch_dir / src.name
-        counter = 1
-        while dest.exists():
-            dest = batch_dir / f"{src.stem}_{counter}{src.suffix}"
-            counter += 1
-        size = int(src.stat().st_size)
-        try:
-            shutil.move(str(src), str(dest))
-            moved.append({"original": str(src), "quarantined": str(dest), "size_bytes": size})
-            total_bytes += size
-        except OSError as exc:
-            skipped.append({"path": str(src), "reason": str(exc)})
-
-    if moved:
-        manifest = {
-            "timestamp": timestamp,
-            "moved": moved,
-            "skipped": skipped,
-            "total_bytes": total_bytes,
-            "total_human": format_bytes(total_bytes),
-        }
-        (batch_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-
-    return {
-        "ok": True,
-        "batch_dir": str(batch_dir) if moved else "",
-        "moved_count": len(moved),
-        "skipped_count": len(skipped),
-        "total_bytes": total_bytes,
-        "total_human": format_bytes(total_bytes),
-        "moved": moved,
-        "skipped": skipped,
-    }
+    return quarantine_items(paths, trash_root=trash_root, allow_dirs=False)
 
 
 def main() -> int:

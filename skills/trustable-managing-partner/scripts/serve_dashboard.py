@@ -33,7 +33,7 @@ from build_dashboard import (
 from projects_db import MANAGING_DIR, PROJECTS_DB_PATH, connect_projects_db
 from storage_analyzer import ANALYSIS_PATH, load_storage_analysis, quarantine_files, run_storage_analysis
 from storage_profile import apply_profile_action
-from storage_scan import LATEST_SCAN_PATH
+from storage_scan import LATEST_SCAN_PATH, list_quarantine_batches, restore_quarantine_batch
 from conversation_archiver import (
     DEFAULT_DB_PATH as CONVERSATIONS_DB_PATH,
     archive_conversation,
@@ -229,6 +229,18 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         if length == 0:
             return {}
         if length > MAX_JSON_BODY_BYTES:
+            # Drain a small bounded overflow (<= 2 MiB) so loopback HTTP clients receive
+            # the 413 status cleanly instead of a socket BrokenPipe race, while multi-MB
+            # payloads abort immediately with zero extra memory allocation.
+            if length <= MAX_JSON_BODY_BYTES * 2:
+                remaining = length
+                while remaining > 0:
+                    chunk = self.rfile.read(min(remaining, 65536))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+            else:
+                self.close_connection = True
             raise RequestValidationError(413, "Request payload exceeds 1 MiB limit.")
 
         ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
@@ -288,6 +300,9 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/storage/analysis":
             self._send_json({"ok": True, "analysis": load_storage_analysis()})
+            return
+        if path == "/api/storage/quarantine/batches":
+            self._send_json({"ok": True, "batches": list_quarantine_batches()})
             return
         if path == "/api/device-ai":
             self._send_json(
@@ -585,6 +600,26 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 verified_paths.append(str(target))
             result = quarantine_files(verified_paths)
             self._send_json(result)
+            return
+
+        if path == "/api/storage/restore":
+            batch_id = str(payload.get("batch_id") or "").strip()
+            if not batch_id or "/" in batch_id or "\\" in batch_id or Path(batch_id).is_absolute():
+                self._send_json({"ok": False, "error": "Provide a single safe batch_id."}, status=403)
+                return
+            conflict_policy = str(payload.get("conflict_policy") or "rename").strip().lower()
+            if conflict_policy not in ("rename", "skip"):
+                self._send_json({"ok": False, "error": "conflict_policy must be 'rename' or 'skip'."}, status=400)
+                return
+            try:
+                summary = restore_quarantine_batch(batch_id, conflict_policy=conflict_policy)
+            except ValueError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=403)
+                return
+            except FileNotFoundError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=404)
+                return
+            self._send_json(summary)
             return
 
         if path == "/api/conversations/archive":

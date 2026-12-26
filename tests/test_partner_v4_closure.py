@@ -704,6 +704,163 @@ print(json.dumps({
         self.assertIn("Daily token budget reached", out["budget"]["fallback_reason"])
         self.assertTrue(len(out["budget"]["why_matched"]) >= 1)
 
+    def test_v4_06_ar06_unified_crash_safe_quarantine_and_restore(self) -> None:
+        """AR-06: Both storage modules use one crash-safe intent journal and collision-safe restore."""
+        import shutil as std_shutil  # noqa: E402
+        import storage_analyzer  # noqa: E402
+        import storage_scan  # noqa: E402
+
+        trash_root = self.managing_dir / "trash"
+        work_dir = self.root / "quarantine-work"
+        work_dir.mkdir(parents=True, exist_ok=True)
+
+        # 1. Folder quarantine via storage_scan.quarantine_paths now writes unified manifest.json.
+        stale_nm = work_dir / "old-app" / "node_modules"
+        stale_nm.mkdir(parents=True, exist_ok=True)
+        (stale_nm / "pkg.js").write_text("console.log('stale');\n", encoding="utf-8")
+
+        orig_scan_trash = storage_scan.TRASH_ROOT
+        storage_scan.TRASH_ROOT = trash_root
+        try:
+            moved_dirs = storage_scan.quarantine_paths([str(stale_nm)])
+            self.assertEqual(len(moved_dirs), 1)
+            dir_batch = Path(moved_dirs[0]["to"]).parent
+            self.assertTrue((dir_batch / "manifest.json").exists())
+
+            # 2. Simulate crash mid-batch on item #2 via storage_analyzer.quarantine_files.
+            f1 = work_dir / "clip_one.mp4"
+            f2 = work_dir / "clip_two.mp4"
+            f1.write_bytes(b"ORIGINAL_CLIP_ONE")
+            f2.write_bytes(b"ORIGINAL_CLIP_TWO")
+
+            real_move = std_shutil.move
+            calls = {"n": 0}
+
+            def flaky_move(src: str, dst: str, *args, **kwargs):
+                calls["n"] += 1
+                if calls["n"] == 2:
+                    raise RuntimeError("Simulated mid-batch crash")
+                return real_move(src, dst, *args, **kwargs)
+
+            storage_scan.shutil.move = flaky_move
+            try:
+                with self.assertRaises(RuntimeError):
+                    storage_analyzer.quarantine_files([str(f1), str(f2)], trash_root=trash_root)
+            finally:
+                storage_scan.shutil.move = real_move
+
+            # Journal must exist BEFORE/DURING failure and reflect partial state cleanly.
+            batches = storage_scan.list_quarantine_batches(trash_root=trash_root)
+            incomplete = [b for b in batches if b["status"] in ("in_progress", "partial")]
+            self.assertEqual(len(incomplete), 1)
+            partial_dir = Path(incomplete[0]["batch_dir"])
+            reconciled = storage_scan.recover_interrupted_batch(partial_dir)
+            self.assertEqual(reconciled["status"], "partial")
+            self.assertFalse(f1.exists())
+            self.assertTrue(f2.exists())
+
+            # 3. Create newer replacement at f1 before restore -> restore must NOT clobber newer file.
+            f1.write_bytes(b"NEWER_EDITED_CLIP_ONE")
+            restored = storage_scan.restore_quarantine_batch(str(partial_dir), trash_root=trash_root, conflict_policy="rename")
+            self.assertEqual(restored["restored_count"], 1)
+            self.assertEqual(restored["collision_count"], 1)
+            self.assertEqual(f1.read_bytes(), b"NEWER_EDITED_CLIP_ONE")
+            restored_copy = Path(restored["restored"][0]["restored_to"])
+            self.assertTrue(restored_copy.exists())
+            self.assertEqual(restored_copy.read_bytes(), b"ORIGINAL_CLIP_ONE")
+            self.assertNotEqual(restored_copy.resolve(), f1.resolve())
+
+            # 4. Verify live HTTP quarantine -> list batches -> collision-safe restore + traversal block.
+            dl_dir = self.home_dir / "Downloads"
+            dl_dir.mkdir(parents=True, exist_ok=True)
+            clip = dl_dir / "http_demo.txt"
+            clip.write_text("HTTP_QUARANTINE_PAYLOAD", encoding="utf-8")
+
+            port = self._free_port()
+            proc = subprocess.Popen(
+                [sys.executable, str(TMP_SCRIPTS / "serve_dashboard.py"), "--port", str(port)],
+                env=self._isolated_env(),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+            try:
+                ready = False
+                for _ in range(40):
+                    try:
+                        hc = http.client.HTTPConnection("127.0.0.1", port, timeout=1.0)
+                        hc.request("GET", "/api/health")
+                        hr = hc.getresponse()
+                        hr.read()
+                        hc.close()
+                        if hr.status == 200:
+                            ready = True
+                            break
+                    except OSError:
+                        time.sleep(0.1)
+                self.assertTrue(ready)
+
+                headers = {
+                    "Host": f"127.0.0.1:{port}",
+                    "Origin": f"http://127.0.0.1:{port}",
+                    "Content-Type": "application/json",
+                }
+                # Authorize Downloads root via /api/storage/scan first (AR-01 fail-closed path policy).
+                ana_body = json.dumps({"roots": [str(dl_dir)], "min_size_mb": 0.001}).encode("utf-8")
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
+                c.request("POST", "/api/storage/scan", body=ana_body, headers={**headers, "Content-Length": str(len(ana_body))})
+                ar = c.getresponse()
+                ar.read()
+                c.close()
+                self.assertEqual(ar.status, 200)
+
+                q_body = json.dumps({"paths": [str(clip)]}).encode("utf-8")
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
+                c.request("POST", "/api/storage/quarantine", body=q_body, headers={**headers, "Content-Length": str(len(q_body))})
+                r = c.getresponse()
+                q_res = json.loads(r.read().decode("utf-8"))
+                c.close()
+                self.assertEqual(r.status, 200)
+                batch_id = q_res["batch_id"]
+                self.assertFalse(clip.exists())
+
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
+                c.request("GET", "/api/storage/quarantine/batches")
+                r = c.getresponse()
+                batches_res = json.loads(r.read().decode("utf-8"))
+                c.close()
+                self.assertEqual(r.status, 200)
+                self.assertTrue(any(b["batch_id"] == batch_id for b in batches_res["batches"]))
+
+                # Traversal attempt must be rejected with 403.
+                bad_body = json.dumps({"batch_id": "../secret"}).encode("utf-8")
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
+                c.request("POST", "/api/storage/restore", body=bad_body, headers={**headers, "Content-Length": str(len(bad_body))})
+                r = c.getresponse()
+                r.read()
+                c.close()
+                self.assertEqual(r.status, 403)
+
+                # Valid restore brings payload back.
+                ok_body = json.dumps({"batch_id": batch_id, "conflict_policy": "rename"}).encode("utf-8")
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
+                c.request("POST", "/api/storage/restore", body=ok_body, headers={**headers, "Content-Length": str(len(ok_body))})
+                r = c.getresponse()
+                rest_res = json.loads(r.read().decode("utf-8"))
+                c.close()
+                self.assertEqual(r.status, 200)
+                self.assertEqual(rest_res["restored_count"], 1)
+                self.assertEqual(clip.read_text(encoding="utf-8"), "HTTP_QUARANTINE_PAYLOAD")
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+        finally:
+            storage_scan.TRASH_ROOT = orig_scan_trash
+
 
 if __name__ == "__main__":
     unittest.main()
