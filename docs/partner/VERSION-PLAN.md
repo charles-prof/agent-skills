@@ -6,10 +6,10 @@ updated: "2026-12-26"
 timezone: Asia/Kolkata
 owner: project-owner
 scope: [trustable-intelligent-partner, trustable-managing-partner, partner-core]
-current: v4-stable-candidate
-next_action: owner-signoff-and-push-main
-stable_signoff: ready-for-owner-decision
-reviewed_main: "2ea3234"
+current: v4-stable
+next_action: review-v5-integration
+stable_signoff: accepted
+reviewed_main: "0ad2b0969c0e68014fad3cc6bf98580d026944bb"
 v5_branch: feature/v5-lifecycle
 v5_checkpoint: "9b2d006"
 v5_merge: on-hold
@@ -21,7 +21,7 @@ tags: [vision, faith, duty, version-history, references, release-planning, accep
 
 **Single source of truth for the partner project** · 26 December 2026
 
-**Current priority — v4 closure verification complete; awaiting owner sign-off & remote push.** All `V4-01`..`V4-07` closure gates passed cleanly on `main` (`test_owasp_and_partner_security.py` + `test_partner_v4_closure.py` + behavioral CI). `feature/v5-lifecycle` remains backed up separately on `origin/feature/v5-lifecycle` until explicit owner merge approval.
+**v4 stable** · The accepted baseline is `0ad2b09`. Review v5 lifecycle integration separately. The merge requires an owner decision.
 
 [Vision and faith](#original-vision-and-faith) · [Version history](#why-each-version-exists) · [v4 acceptance](#v4-acceptance) · [v5 handoff](#v5-handoff) · [Roadmap](#where-the-larger-roadmap-fits) · [Updating this plan](#how-to-maintain-this-record)
 
@@ -62,9 +62,9 @@ Trust grows when people can inspect a recommendation, correct a misunderstanding
 | Label | Meaning | Evidence and status |
 |---|---|---|
 | v1–v3 | Historical generations of the partner design | Reconstructed from Git. TIP and TMP evolved in parallel. No simultaneous pair of release tags is implied. |
-| v4-alpha | Attention, curation, conversation reading and progressive search | Implemented in stages on main. Verification remains open at `5680733`. |
-| v4 stable | Owner-accepted baseline for existing functionality | Pending. The proposed checks below need review and evidence. |
-| v5 | Progressive lifecycle management and shared infrastructure | Local work in progress on `feature/v5-lifecycle`. Merge on hold. |
+| v4-alpha | Attention, curation, conversation reading and progressive search | Historical implementation through `5680733`, followed by the closure work below. |
+| v4 stable | Owner-accepted baseline for existing functionality | DEC-040 · `0ad2b09`, including AR-06, AR-07 and the HTTP timeout fixes. |
+| v5 | Progressive lifecycle management and shared infrastructure | Rehearsed `feature/v5-lifecycle` at `9b2d006` against v4 stable. Merge on hold. |
 | TIP-TMP-RC1 | Planning identifier for the broader upgrade program | No evidence assigns the entire eight-phase program to v4. Future phase allocations remain open. |
 | agent-skills 1.4.0 | Version of the surrounding [skills catalog](../../package.json) | Independent of partner generations and the v5 Python package version. |
 
@@ -122,23 +122,23 @@ The [sleep and unwinding analogy](../../engineering/collaboration/trustable-inte
 | Generated build artifacts overwhelmed personal-file curation | Separate rebuildable folders from human review. Protect WordPress core and let users dispute inferred habits. | [Storage feedback loop](../../engineering/collaboration/trustable-managing-partner/DEVELOPER_GUIDE.md). A dispute should change the next recommendation. |
 | Subagent activity obscured the human conversation | Group child activity under the initiating conversation, preserve searchable details and share the dashboard shell. | [Conversation archiver](../../engineering/collaboration/trustable-managing-partner/scripts/conversation_archiver.py). Counts from one private corpus are unsuitable as universal acceptance thresholds. |
 | Hardware, connectivity and AI budgets differ | Keep manual filters and local retrieval available. Add optional, budget-aware interpretation and explain matches. | **Herry Makker**, [Spaces Homes](https://www.herrymakker.com/work/spaces-homes), credited in the [search brief](../../TODO.md). The [spice rack and camp stove](../../engineering/collaboration/trustable-intelligent-partner/references/onboarding-eli5.md) explain tool selection and device constraints. |
-| A successful sync check gave too little evidence about privacy and data integrity | Add HTTP checks, narrower agent defaults, audience filters, safer JSON rendering and migration regression tests. | [Architecture review and OWASP references](01-architecture-review.md) and [current regression suite](../../tests/test_owasp_and_partner_security.py). Five focused tests do not establish compliance. |
+| A successful sync check gave too little evidence about privacy and data integrity | Add HTTP checks, narrower agent defaults, audience filters, safer JSON rendering and migration regression tests. | [Architecture review and OWASP references](01-architecture-review.md) and [current regression suite](../../tests/test_owasp_and_partner_security.py). The suite exercises selected controls. Formal compliance assessment remains outside its scope. |
 
 ## v4 acceptance
 
-**Proposed closure checklist for owner review.** The decision to verify v4 before merging v5 is confirmed. The exact stable scope, including the disposition of AR-06 and AR-07, is still open. This checklist does not silently add all RC1 features to v4.
+**DEC-040 · 26 December 2026.** The owner agreed to graduate v4 and proceed step by step. The baseline includes AR-01 through AR-07. The broader RC1 roadmap and v5 merge have separate decisions.
 
-| ID | Evidence needed on the v4 candidate | Current disposition |
+| ID | Acceptance criterion | Current disposition |
 |---|---|---|
 | V4-01 · Migration | Reconcile two same-title milestones with different dates, unrelated colliding IDs, parent links and a repeat import. Account for every source row and preserve edits. | **Verified in `test_partner_v4_closure.py`.** `projects_db.py` uses `legacy_source_map` + `(project_slug, title, due_date)` fallback; preserves edits on repeat runs. |
-| V4-02 · Authority | Install in a disposable host. Prove an allowed project read works and an unauthorized write or delegation fails. Compare stored policy and effective tools. | **Verified in `test_partner_v4_closure.py`.** `governed_brain.py` supports prefix `ns:*` patterns (`read:projects` allowed; `write:code` / `*` / unknown agent denied). |
+| V4-02 · Authority | Install in a disposable host. Prove an allowed project read works and an unauthorized write or delegation fails. Compare stored policy and effective tools. | **CLI installation and policy checks passed.** Effective permissions across live hosts still need verification. `governed_brain.py` supports prefix `ns:*` patterns (`read:projects` allowed; `write:code` / `*` / unknown agent denied). |
 | V4-03 · Privacy and HTTP | Exercise permitted and denied dashboard actions, selected file scope, private parent and child combinations, recall, graph results and all rendered pages. | **Verified in `test_partner_v4_closure.py` + `test_owasp_and_partner_security.py`.** `temporal_graph.py` now blocks private-parent leaks (`_filter_mentor_safe_triplets`); live loopback HTTP + OWASP checks pass. |
-| V4-04 · Attention and curation | Show corrected preferences after compaction, a consequential-action pause, consistent reading modes, protected core folders and behavior after a dispute. | **Verified in `test_partner_v4_closure.py`.** User profile persists across `recall.py --boot`, storage dispute triggers `re_strategize` (`<75%`), `wp-includes/` & `dist/` stay protected. |
+| V4-04 · Attention and curation | Show corrected preferences after compaction, a consequential-action pause, consistent reading modes, protected core folders and behavior after a dispute. | **Profile and curation checks passed.** Live compaction, consequential-action pauses and reading-mode parity still need verification. User profile persists across `recall.py --boot`, storage dispute triggers `re_strategize` (`<75%`), `wp-includes/` & `dist/` stay protected. |
 | V4-05 · Reader and AI search | With synthetic parent and child sessions, verify grouping and child retrieval. Test disabled AI, offline fallback, exhausted budget, consent and explanations. | **Verified in `test_partner_v4_closure.py`.** Sub-agents roll up under parent FTS5; `ai_search.py` emits `AI Search disabled in Settings`, falls back on budget/offline with `"why_matched"` chips. |
-| V4-06 · Storage and publishing | Test interrupted quarantine recovery, restore collisions, single-edit rebuild cost and snapshot freshness. Record which AR-06/07 work must land and which can be deferred with rationale. | **Verified in `test_partner_v4_closure.py` (`AR-06` + `AR-07` complete).** Unified crash-safe quarantine journal & collision-safe restore; single-page O(1) live edits keep unrelated pages untouched until explicit staged offline snapshot publish (`snapshot_meta.json` freshness UI). |
-| V4-07 · Release proof | Repeated clean-checkout runs, synchronized mirrors, behavioral CI, sanitized results, restore evidence, candidate revision and human decision. | **Verified across `0d21ae8`..`2ea3234` + CI update.** `.github/workflows/verify-sync.yml` now runs `npm test` (sync verify + 13 unittest cases) and `git diff --check` on `main`; bounded 413 drain stabilized loopback HTTP runs; ready for owner push & v4 sign-off before reviewing `feature/v5-lifecycle`. |
+| V4-06 · Storage and publishing | Test interrupted quarantine recovery, restore collisions, single-edit rebuild cost and snapshot freshness. Record which AR-06/07 work must land and which can be deferred with rationale. | **Verified in `test_partner_v4_closure.py` (`AR-06` + `AR-07` complete).** Unified crash-safe quarantine journal & collision-safe restore; single-page live edits keep unrelated pages untouched until explicit staged offline snapshot publish (`snapshot_meta.json` freshness UI). |
+| V4-07 · Release proof | Repeated clean checkouts, synchronized mirrors, behavioral CI, recovery evidence, revision and owner decision. | Two independent clean local checkouts of `0ad2b09` passed `npm test` including mirror verification and 15 tests (6 security and integrity, 9 closure). Both working trees stayed clean. The CI workflow runs the suite. Hosted CI status remains unverified here. |
 
-**Next review.** Start with V4-01 and V4-02 on isolated fixtures. Record the exact revision, command, expected and actual result, unresolved risks and owner decision. Keep identifiable private histories outside public evidence. Publish README performance claims only after implementation with verified measurements.
+**Additional UI evidence.** V4-08 checks JavaScript syntax across four rendered pages and exercises the shared UI in a simulated DOM. Full browser workflows remain open. Keep private histories outside public evidence and publish performance claims only with verified measurements.
 
 ## v5 handoff
 
@@ -161,7 +161,7 @@ git show feature/v5-lifecycle:docs/partner/v5-lifecycle.md
 git log --oneline main..feature/v5-lifecycle
 ~~~
 
-After v4 sign-off, record the accepted revision and follow the branch guide in a separate review worktree. Preserve accepted v4 fixes, rerun the combined tests and recovery drills, and obtain the merge decision. Neither publication nor a live data cutover follows automatically.
+**Integration rehearsal · 26 December 2026.** A disposable checkout combined `0ad2b09` and `9b2d006` using Node 22 in CI, the TMP package extra and the matching workflow assertion. All 25 tests passed locally, along with `node --check` on `tmp_ui.js` and `git diff --cached --check`. Prepare the actual review branch from the latest main, verify the staged result and obtain the merge decision. Publication and live data cutover require separate decisions.
 
 ## Where the larger roadmap fits
 
@@ -170,7 +170,7 @@ The [execution prompts](05-charnithis-composable-prompts.md) and [implementation
 | Work | Planning position |
 |---|---|
 | A–B · Evidence, permissions and disclosure | Reuse relevant checks for v4 closure. Verify existing work before counting it again. |
-| C · Shared core and migration | Coordinate with v5. The authoritative writer and stable import mappings remain open. |
+| C · Shared core and migration | Coordinate with v5. V4 records legacy milestone mappings. Cross-store reconciliation and the authoritative writer remain open. |
 | D · Recovery and dashboard publication | Assess against V4-06. Preferred intervals mean reminders only. |
 | E · Memory | Searchable private brainstorming, configurable emotional inference, archival labels, contextual rediscovery and a measured Graphiti comparison. Release allocation open. |
 | F–G · Accountability and collaboration | Track facts, consent, represented parties and approved revisions. Reconcile offline proposals and notify authorized stakeholders. Release allocation open. |
@@ -187,3 +187,4 @@ When an approved decision changes scope, update the header, affected version row
 | Date (IST) | Recorded change | Evidence |
 |---|---|---|
 | 26 Dec 2026 | Established the version plan. v4-alpha remains under review and the v5 checkpoint stays separate. | Main `5680733`, local v5 `9b2d006`, owner discussion and linked records |
+| 26 Dec 2026 | DEC-040 supersedes the initial v4 review status. Accepted v4 stable and rehearsed v5 separately. | Main `0ad2b09`, lifecycle `9b2d006`, local verification above and owner direction |
