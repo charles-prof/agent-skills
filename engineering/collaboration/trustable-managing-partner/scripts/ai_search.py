@@ -48,14 +48,16 @@ CONVERSATIONAL_HINTS = re.compile(
 
 
 def _load_device_ai_module():
-    """Import shared device_ai module from TIP scripts when installed."""
-    if not (TIP_SCRIPTS_DIR / "device_ai.py").exists():
-        return None
-    if str(TIP_SCRIPTS_DIR) not in sys.path:
-        sys.path.insert(0, str(TIP_SCRIPTS_DIR))
-    import device_ai  # type: ignore
+    """Import shared device_ai module from repo-relative or installed TIP scripts."""
+    repo_relative = Path(__file__).resolve().parents[2] / "trustable-intelligent-partner" / "scripts"
+    for candidate_dir in (repo_relative, TIP_SCRIPTS_DIR):
+        if (candidate_dir / "device_ai.py").exists():
+            if str(candidate_dir) not in sys.path:
+                sys.path.insert(0, str(candidate_dir))
+            import device_ai  # type: ignore
 
-    return device_ai
+            return device_ai
+    return None
 
 
 def _ist_today_str() -> str:
@@ -539,11 +541,11 @@ def translate_natural_search(
     reason = ""
     final_filters = base_filters
 
-    should_use_ai = (
-        bool(str(query or "").strip())
-        and bool(status["enabled"])
-        and (force_ai or looks_conversational(query))
-    )
+    has_intent = bool(str(query or "").strip()) and (force_ai or looks_conversational(query))
+    should_use_ai = has_intent and bool(status["enabled"])
+
+    if has_intent and not status["enabled"]:
+        fallback_reason = "AI Search disabled in Settings"
 
     if should_use_ai:
         provider_pref = status["provider"]
@@ -587,9 +589,6 @@ def translate_natural_search(
                     tokens_used = tok
                 elif not fallback_reason:
                     fallback_reason = err
-
-        if not tried_ai and not fallback_reason and not status["enabled"]:
-            fallback_reason = "AI Search disabled in Settings"
 
     latency_ms = max(1, int((time.monotonic() - t0) * 1000))
     why_matched = build_why_matched(norm_scope, final_filters, project_names, reason=reason)

@@ -288,16 +288,49 @@ def cmd_expire(args: argparse.Namespace) -> None:
     print(f"Expired {args.id} (valid_to={end})")
 
 
+def _private_project_refs() -> set[str]:
+    """Return slugs and names of projects marked private so mentor-safe queries fail closed."""
+    global_db = get_global_db_path()
+    if not global_db.exists():
+        return set()
+    refs: set[str] = set()
+    with connect_sqlite(global_db) as conn:
+        for row in conn.execute("SELECT slug, name FROM projects WHERE share_tier != 'mentor-safe'").fetchall():
+            if row["slug"]:
+                refs.add(str(row["slug"]).strip().lower())
+            if row["name"]:
+                refs.add(str(row["name"]).strip().lower())
+    return refs
+
+
+def _filter_mentor_safe_triplets(rows: list[dict]) -> list[dict]:
+    """Exclude triplets owned by or referencing a private project even if labeled mentor-safe."""
+    private_refs = _private_project_refs()
+    filtered: list[dict] = []
+    for row in rows:
+        if row.get("share_tier") != "mentor-safe":
+            continue
+        if private_refs:
+            subj = str(row.get("subject") or "").strip().lower()
+            obj = str(row.get("object") or "").strip().lower()
+            src = str(row.get("source_id") or "").strip().lower()
+            if subj in private_refs or obj in private_refs or src in private_refs:
+                continue
+        filtered.append(row)
+    return filtered
+
+
 def cmd_query(args: argparse.Namespace) -> None:
     db_path = init_graph()
     as_of = args.at or today_iso()
+    audience = getattr(args, "audience", "private")
     sql = """
         SELECT * FROM temporal_triplets
         WHERE valid_from <= ?
           AND (valid_to IS NULL OR valid_to >= ?)
     """
     params: list[object] = [as_of, as_of]
-    if getattr(args, "audience", "private") == "mentor-safe":
+    if audience == "mentor-safe":
         sql += " AND share_tier = 'mentor-safe'"
     if args.subject:
         sql += " AND subject = ?"
@@ -305,11 +338,15 @@ def cmd_query(args: argparse.Namespace) -> None:
     if args.predicate:
         sql += " AND predicate = ?"
         params.append(args.predicate)
-    sql += " ORDER BY valid_from DESC, id DESC LIMIT ?"
-    params.append(args.limit)
+    sql += " ORDER BY valid_from DESC, id DESC"
+    if audience != "mentor-safe":
+        sql += " LIMIT ?"
+        params.append(args.limit)
 
     with connect_sqlite(db_path) as conn:
         rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+    if audience == "mentor-safe":
+        rows = _filter_mentor_safe_triplets(rows)[: args.limit]
 
     if args.json:
         print(json.dumps(rows, indent=2))
@@ -472,6 +509,8 @@ def cmd_hybrid_search(args: argparse.Namespace) -> None:
             dict(r)
             for r in conn.execute(base_sql, (as_of, as_of)).fetchall()
         ]
+        if audience == "mentor-safe":
+            all_rows = _filter_mentor_safe_triplets(all_rows)
         by_id = {r["id"]: r for r in all_rows}
 
         # 1. FTS5 keyword ranking

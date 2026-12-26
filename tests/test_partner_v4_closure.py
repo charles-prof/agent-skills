@@ -7,11 +7,16 @@ disposable temporary directories so live ~/.agents/ stores are never touched.
 
 from __future__ import annotations
 
+import http.client
 import io
+import json
 import os
+import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -204,6 +209,500 @@ class TestPartnerV4Closure(unittest.TestCase):
             check=False,
         )
         self.assertEqual(del_res.returncode, 2)
+
+    def _free_port(self) -> int:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            return int(sock.getsockname()[1])
+
+    def _isolated_env(self, project_dir: Path | None = None) -> dict[str, str]:
+        env = {**os.environ, "HOME": str(self.home_dir), "PYTHONPATH": f"{TIP_SCRIPTS}:{TMP_SCRIPTS}"}
+        if project_dir is not None:
+            env["PWD"] = str(project_dir)
+        return env
+
+    def test_v4_03_privacy_and_http_routes(self) -> None:
+        """V4-03: Private parents suppress mentor-safe children and local HTTP routes enforce OWASP controls."""
+        proj_dir = self.root / "sample-project"
+        proj_dir.mkdir(parents=True, exist_ok=True)
+        env = self._isolated_env(proj_dir)
+
+        projects_cli = TIP_SCRIPTS / "projects.py"
+        graph_cli = TIP_SCRIPTS / "temporal_graph.py"
+
+        # 1. Register a private parent with a mentor-safe child milestone, plus a public parent.
+        subprocess.run(
+            [
+                sys.executable,
+                str(projects_cli),
+                "register",
+                "--slug",
+                "vault-proj",
+                "--name",
+                "Vault Proj",
+                "--timeline",
+                "2026-12-30",
+                "--purpose",
+                "Secret internal work",
+                "--share-tier",
+                "private",
+                "--path",
+                str(proj_dir),
+                "--approved",
+            ],
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        subprocess.run(
+            [
+                sys.executable,
+                str(projects_cli),
+                "add-milestone",
+                "--slug",
+                "vault-proj",
+                "--title",
+                "Public Looking Child Title",
+                "--due-date",
+                "2026-12-28",
+                "--benefit",
+                "Hidden by private parent",
+                "--share-tier",
+                "mentor-safe",
+            ],
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+        brief_res = subprocess.run(
+            [sys.executable, str(projects_cli), "mentor-brief", "--slug", "vault-proj"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotIn("Public Looking Child Title", brief_res.stdout)
+
+        # 2. Seed projects.db + conversations.db inside isolated HOME for live HTTP Write-Mode verification.
+        public_dir = self.root / "public-project"
+        public_dir.mkdir(parents=True, exist_ok=True)
+        with projects_db.connect_projects_db(self.projects_db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO projects (slug, name, path, purpose, timeline_target, status_override, share_tier, approved_by_user, updated_at)
+                VALUES ('public-proj', 'Public Project', ?, 'Open showcase', '2026-12-31', 'active', 'mentor-safe', 1, '2026-12-26T00:00:00Z')
+                """,
+                (str(public_dir),),
+            )
+            conn.execute(
+                """
+                INSERT INTO project_milestones (id, project_slug, title, due_date, matched_benefit, status, share_tier)
+                VALUES (11, 'public-proj', 'Ship Release Proof', '2026-12-30', 'Clean CI proof', 'planned', 'mentor-safe')
+                """
+            )
+
+        # Also check temporal_graph mentor-safe pre-filtering over isolated registry + graph DB.
+        subprocess.run([sys.executable, str(graph_cli), "init"], cwd=str(proj_dir), env=env, check=True, capture_output=True)
+        subprocess.run(
+            [
+                sys.executable,
+                str(graph_cli),
+                "add",
+                "--subject",
+                "vault-proj",
+                "--predicate",
+                "owns",
+                "--object",
+                "SecretSecretEntity",
+                "--source-id",
+                "vault-proj",
+                "--share-tier",
+                "mentor-safe",
+            ],
+            cwd=str(proj_dir),
+            env=env,
+            check=True,
+            capture_output=True,
+        )
+        search_res = subprocess.run(
+            [
+                sys.executable,
+                str(graph_cli),
+                "hybrid-search",
+                "--query",
+                "SecretSecretEntity",
+                "--audience",
+                "mentor-safe",
+                "--json",
+            ],
+            cwd=str(proj_dir),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(json.loads(search_res.stdout)["results"], [])
+
+        # 3. Boot serve_dashboard.py on an ephemeral port in isolated HOME and exercise GET + POST routes.
+        port = self._free_port()
+        proc = subprocess.Popen(
+            [sys.executable, str(TMP_SCRIPTS / "serve_dashboard.py"), "--port", str(port)],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        try:
+            ready = False
+            for _ in range(40):
+                try:
+                    c = http.client.HTTPConnection("127.0.0.1", port, timeout=1.0)
+                    c.request("GET", "/api/health")
+                    r = c.getresponse()
+                    r.read()
+                    c.close()
+                    if r.status == 200:
+                        ready = True
+                        break
+                except OSError:
+                    time.sleep(0.1)
+            self.assertTrue(ready, "serve_dashboard.py did not become ready on loopback port")
+
+            for route in ("/dashboard.html", "/storage.html", "/conversations.html", "/projects/public-proj.html"):
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
+                c.request("GET", route)
+                r = c.getresponse()
+                body = r.read().decode("utf-8", errors="replace")
+                self.assertEqual(r.status, 200, f"{route} returned HTTP {r.status}")
+                self.assertEqual(r.getheader("X-Content-Type-Options"), "nosniff")
+                self.assertEqual(r.getheader("X-Frame-Options"), "DENY")
+                self.assertGreater(len(body), 100)
+                c.close()
+
+            # Authorized loopback POST flips milestone status in projects.db.
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
+            payload = json.dumps({"id": 11, "status": "done"}).encode("utf-8")
+            c.request(
+                "POST",
+                "/api/milestone/toggle",
+                body=payload,
+                headers={
+                    "Host": f"127.0.0.1:{port}",
+                    "Origin": f"http://127.0.0.1:{port}",
+                    "Content-Type": "application/json",
+                    "Content-Length": str(len(payload)),
+                },
+            )
+            r = c.getresponse()
+            resp_json = json.loads(r.read().decode("utf-8"))
+            c.close()
+            self.assertEqual(r.status, 200)
+            self.assertTrue(resp_json.get("ok"))
+
+            with projects_db.connect_projects_db(self.projects_db_path) as conn:
+                status_val = conn.execute("SELECT status FROM project_milestones WHERE id = 11").fetchone()[0]
+            self.assertEqual(status_val, "done")
+
+            # Cross-origin CSRF POST must be rejected with 403.
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
+            c.request(
+                "POST",
+                "/api/milestone/toggle",
+                body=payload,
+                headers={
+                    "Host": f"127.0.0.1:{port}",
+                    "Origin": "https://evil.example",
+                    "Content-Type": "application/json",
+                    "Content-Length": str(len(payload)),
+                },
+            )
+            r = c.getresponse()
+            r.read()
+            c.close()
+            self.assertEqual(r.status, 403)
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+
+    def test_v4_04_attention_profile_and_curation_rules(self) -> None:
+        """V4-04: User profile persists across boot, disputes trigger re-strategize, and WP/dist safety holds."""
+        proj_dir = self.root / "profile-proj"
+        proj_dir.mkdir(parents=True, exist_ok=True)
+        env = self._isolated_env(proj_dir)
+
+        subprocess.run([sys.executable, str(TIP_SCRIPTS / "init_partner.py"), "--project-dir", str(proj_dir)], env=env, check=True, capture_output=True)
+        subprocess.run(
+            [
+                sys.executable,
+                str(TIP_SCRIPTS / "user_profile.py"),
+                "add",
+                "--scope",
+                "user",
+                "--bucket",
+                "static",
+                "--id",
+                "two-mode",
+                "--text",
+                "Two-mode responses",
+                "--rule",
+                "Offer bullet scan and ASCII sensing",
+            ],
+            env=env,
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(
+            [
+                sys.executable,
+                str(TIP_SCRIPTS / "remember.py"),
+                "--project-dir",
+                str(proj_dir),
+                "--topic",
+                "tdd-scar",
+                "--memory-type",
+                "procedural",
+                "--emotion",
+                "pride",
+                "--valence",
+                "2",
+                "--summary",
+                "Boot recall survived /compact",
+                "--why",
+                "Preserve attention anchor",
+                "--intensity",
+                "5",
+            ],
+            env=env,
+            check=True,
+            capture_output=True,
+        )
+
+        boot_res = subprocess.run(
+            [sys.executable, str(TIP_SCRIPTS / "recall.py"), "--project-dir", str(proj_dir), "--boot", "--limit", "5"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertIn("Two-mode responses", boot_res.stdout)
+        self.assertIn("Boot recall survived /compact", boot_res.stdout)
+
+        subprocess.run(
+            [sys.executable, str(TIP_SCRIPTS / "user_profile.py"), "remove", "--scope", "user", "--id", "two-mode"],
+            env=env,
+            check=True,
+            capture_output=True,
+        )
+        boot_after = subprocess.run(
+            [sys.executable, str(TIP_SCRIPTS / "recall.py"), "--project-dir", str(proj_dir), "--boot", "--limit", "5"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertNotIn("Two-mode responses", boot_after.stdout)
+
+        # Storage profile dispute lowers accuracy < 75% and enters re_strategize state.
+        import storage_profile  # noqa: E402
+        import storage_analyzer  # noqa: E402
+        import storage_scan  # noqa: E402
+
+        prof_path = self.managing_dir / "storage_profile.json"
+        updated = storage_profile.apply_profile_action("dispute", "dominant-media-type", path=prof_path)
+        self.assertEqual(updated["feedback_score"]["strategy_state"], "re_strategize")
+        self.assertLess(updated["feedback_score"]["accuracy_pct"], 75.0)
+        self.assertTrue(any("wp-includes/" in rec and "dist/" in rec for rec in updated["strategy_recommendations"]))
+
+        # WP core and dist/ safety checks in both storage_analyzer and storage_scan.
+        scan_root = self.root / "workspace-scan"
+        wp_dist = scan_root / "wp-site" / "wp-includes" / "js" / "dist"
+        app_dist = scan_root / "web-app" / "dist"
+        downloads = scan_root / "Downloads"
+        desktop = scan_root / "Desktop"
+        for d in (wp_dist, app_dist, downloads, desktop):
+            d.mkdir(parents=True, exist_ok=True)
+
+        wp_blob = b"W" * 8192
+        user_blob = b"U" * 8192
+        (wp_dist / "blocks.min.js").write_bytes(wp_blob)
+        (app_dist / "blocks.min.js").write_bytes(wp_blob)
+        (downloads / "hero_photo.jpg").write_bytes(user_blob)
+        (desktop / "hero_photo_copy.jpg").write_bytes(user_blob)
+
+        # Patch storage_analyzer.PROFILE_PATH during analysis so test writes only inside temp HOME.
+        orig_sa_prof = storage_analyzer.PROFILE_PATH
+        storage_analyzer.PROFILE_PATH = prof_path
+        try:
+            analysis = storage_analyzer.run_storage_analysis(roots=[str(scan_root)], min_size_mb=0.001, save=False)
+        finally:
+            storage_analyzer.PROFILE_PATH = orig_sa_prof
+
+        dup_paths = [f["path"] for g in analysis["duplicates"] for f in g["files"]]
+        self.assertTrue(any(p.endswith("hero_photo.jpg") for p in dup_paths))
+        self.assertFalse(any("wp-includes" in p or "/dist/" in p for p in dup_paths))
+
+        # WordPress wp-includes/js/dist must never be flagged as reclaimable `dist/`.
+        reclaim = storage_scan.scan_reclaimable_folders(scan_root, min_mb=0)
+        reclaim_paths = [str(item["path"]) for item in reclaim]
+        self.assertFalse(any("wp-includes" in p for p in reclaim_paths))
+
+    def test_v4_05_reader_rollup_and_progressive_ai_search(self) -> None:
+        """V4-05: Sub-agents roll up under parent FTS5 and AI Search falls back deterministically."""
+        env = self._isolated_env()
+
+        # Synthetic Antigravity conversation_summaries.db + brain/ transcripts inside isolated HOME.
+        agy_cli_dir = self.home_dir / ".gemini" / "antigravity-cli"
+        brain_dir = agy_cli_dir / "brain"
+        parent_id = "conv-parent-001"
+        child_id = "conv-child-002"
+        (brain_dir / parent_id / ".system_generated" / "logs").mkdir(parents=True, exist_ok=True)
+        (brain_dir / child_id / ".system_generated" / "logs").mkdir(parents=True, exist_ok=True)
+
+        summaries_db = agy_cli_dir / "conversation_summaries.db"
+        with sqlite3.connect(str(summaries_db)) as conn:
+            conn.execute(
+                """
+                CREATE TABLE conversation_summaries (
+                    conversation_id TEXT PRIMARY KEY,
+                    title TEXT,
+                    preview TEXT,
+                    workspace_uris TEXT,
+                    parent_conversation_id TEXT,
+                    agent_name TEXT,
+                    non_top_level INTEGER
+                )
+                """
+            )
+            conn.execute(
+                "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (parent_id, "Checkout Validation Fix", "Cleaned currency validation", "[]", "", "default", 0),
+            )
+            conn.execute(
+                "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (child_id, "Subagent worker", "Deep token check", "[]", parent_id, "clean-code-craftsman", 1),
+            )
+
+        (brain_dir / parent_id / ".system_generated" / "logs" / "transcript.jsonl").write_text(
+            "\n".join(
+                [
+                    json.dumps(
+                        {
+                            "timestamp": "2026-12-26T09:00:00+05:30",
+                            "role": "user",
+                            "content": "<USER_SETTINGS_CHANGE>ignore</USER_SETTINGS_CHANGE>Fix checkout validation rules",
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "timestamp": "2026-12-26T09:01:00+05:30",
+                            "role": "assistant",
+                            "content": "Validated currency rounding on the server.",
+                            "agent": "default",
+                        }
+                    ),
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        (brain_dir / child_id / ".system_generated" / "logs" / "transcript.jsonl").write_text(
+            "\n".join(
+                [
+                    json.dumps(
+                        {
+                            "timestamp": "2026-12-26T09:00:30+05:30",
+                            "role": "user",
+                            "content": "Inspect hiddenSubagentTokenXYZ edge case",
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "timestamp": "2026-12-26T09:00:45+05:30",
+                            "role": "assistant",
+                            "content": "Found hiddenSubagentTokenXYZ edge guard in validator.",
+                            "agent": "clean-code-craftsman",
+                        }
+                    ),
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        probe = """
+import json
+import conversation_archiver as ca
+import ai_search
+import device_ai
+
+ca.scan_antigravity_dir()
+res_all = ca.query_conversations(q="")
+res_sub = ca.query_conversations(q="hiddenSubagentTokenXYZ")
+detail = ca.get_conversation_detail("agy_conv-parent-001")
+
+# Disabled setting must surface explicit disabled reason even on conversational prompt.
+device_ai.save_device_ai_profile({
+    "assessment": {"tier_label": "Camp Stove", "cooking_badge": "Camp Stove"},
+    "preferences": {
+        "daily_token_budget": 15000,
+        "ai_search": {"enabled": False, "provider": "auto", "token_budget": 450},
+    },
+    "runtimes": {"ollama_models": []},
+})
+disabled_out = ai_search.translate_natural_search(
+    "conversations",
+    "show checkout bugs before yesterday",
+    context={"projects": [], "topics": []},
+)
+
+# Exhausted daily token budget with BYOK enabled falls back cleanly to Spice Rack.
+device_ai.save_device_ai_profile({
+    "assessment": {"tier_label": "Camp Stove", "cooking_badge": "Camp Stove"},
+    "preferences": {
+        "allow_cloud_byok": True,
+        "daily_token_budget": 100,
+        "ai_search": {"enabled": True, "provider": "cloud", "cloud_provider": "groq", "token_budget": 50},
+    },
+    "runtimes": {"ollama_models": []},
+})
+device_ai.save_byok_key("groq", "gsk_test_dummy_1234567890", enable_cloud=True)
+ai_search.record_daily_usage(80)
+budget_out = ai_search.translate_natural_search(
+    "conversations",
+    "show checkout bugs before yesterday",
+    context={"projects": [], "topics": []},
+)
+
+print(json.dumps({
+    "top_ids": [c["id"] for c in res_all["items"]],
+    "sub_hits": [c["id"] for c in res_sub["items"]],
+    "child_count": detail["ai_audit"]["spawned_subagents"],
+    "first_prompt": detail["turns"][0]["user_prompt"],
+    "disabled": disabled_out,
+    "budget": budget_out,
+}))
+"""
+        run_res = subprocess.run([sys.executable, "-c", probe], env=env, capture_output=True, text=True, check=True)
+        out = json.loads(run_res.stdout)
+
+        self.assertEqual(out["top_ids"], ["agy_conv-parent-001"])
+        self.assertEqual(out["sub_hits"], ["agy_conv-parent-001"])
+        self.assertEqual(out["child_count"], 1)
+        self.assertNotIn("USER_SETTINGS_CHANGE", out["first_prompt"])
+        self.assertIn("Fix checkout validation rules", out["first_prompt"])
+
+        self.assertEqual(out["disabled"]["engine_used"], "spice_rack_fts5")
+        self.assertEqual(out["disabled"]["fallback_reason"], "AI Search disabled in Settings")
+        self.assertEqual(out["budget"]["engine_used"], "spice_rack_fts5")
+        self.assertIn("Daily token budget reached", out["budget"]["fallback_reason"])
+        self.assertTrue(len(out["budget"]["why_matched"]) >= 1)
 
 
 if __name__ == "__main__":
