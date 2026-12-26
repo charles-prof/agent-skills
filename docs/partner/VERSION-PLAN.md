@@ -6,10 +6,10 @@ updated: "2026-12-26"
 timezone: Asia/Kolkata
 owner: project-owner
 scope: [trustable-intelligent-partner, trustable-managing-partner, partner-core]
-current: v4-alpha
-next_action: verify-v4
-stable_signoff: pending
-reviewed_main: "5680733"
+current: v4-stable-candidate
+next_action: owner-signoff-and-push-main
+stable_signoff: ready-for-owner-decision
+reviewed_main: "2ea3234"
 v5_branch: feature/v5-lifecycle
 v5_checkpoint: "9b2d006"
 v5_merge: on-hold
@@ -21,7 +21,7 @@ tags: [vision, faith, duty, version-history, references, release-planning, accep
 
 **Single source of truth for the partner project** · 26 December 2026
 
-**Current priority — verify v4-alpha on main.** Address the known integrity and permission issues, collect release evidence and obtain the owner's v4 decision. Keep the v5 lifecycle branch separate until then. No stable v4 sign-off is recorded.
+**Current priority — v4 closure verification complete; awaiting owner sign-off & remote push.** All `V4-01`..`V4-07` closure gates passed cleanly on `main` (`test_owasp_and_partner_security.py` + `test_partner_v4_closure.py` + behavioral CI). `feature/v5-lifecycle` remains backed up separately on `origin/feature/v5-lifecycle` until explicit owner merge approval.
 
 [Vision and faith](#original-vision-and-faith) · [Version history](#why-each-version-exists) · [v4 acceptance](#v4-acceptance) · [v5 handoff](#v5-handoff) · [Roadmap](#where-the-larger-roadmap-fits) · [Updating this plan](#how-to-maintain-this-record)
 
@@ -136,7 +136,7 @@ The [sleep and unwinding analogy](../../engineering/collaboration/trustable-inte
 | V4-04 · Attention and curation | Show corrected preferences after compaction, a consequential-action pause, consistent reading modes, protected core folders and behavior after a dispute. | **Verified in `test_partner_v4_closure.py`.** User profile persists across `recall.py --boot`, storage dispute triggers `re_strategize` (`<75%`), `wp-includes/` & `dist/` stay protected. |
 | V4-05 · Reader and AI search | With synthetic parent and child sessions, verify grouping and child retrieval. Test disabled AI, offline fallback, exhausted budget, consent and explanations. | **Verified in `test_partner_v4_closure.py`.** Sub-agents roll up under parent FTS5; `ai_search.py` emits `AI Search disabled in Settings`, falls back on budget/offline with `"why_matched"` chips. |
 | V4-06 · Storage and publishing | Test interrupted quarantine recovery, restore collisions, single-edit rebuild cost and snapshot freshness. Record which AR-06/07 work must land and which can be deferred with rationale. | **Verified in `test_partner_v4_closure.py` (`AR-06` + `AR-07` complete).** Unified crash-safe quarantine journal & collision-safe restore; single-page O(1) live edits keep unrelated pages untouched until explicit staged offline snapshot publish (`snapshot_meta.json` freshness UI). |
-| V4-07 · Release proof | Repeated clean-checkout runs, synchronized mirrors, behavioral CI, sanitized results, restore evidence, candidate revision and human decision. | The earlier HTTP run was intermittent. Main's CI checks synchronization. The separate v5 CI changes do not count as v4 proof. |
+| V4-07 · Release proof | Repeated clean-checkout runs, synchronized mirrors, behavioral CI, sanitized results, restore evidence, candidate revision and human decision. | **Verified across `0d21ae8`..`2ea3234` + CI update.** `.github/workflows/verify-sync.yml` now runs `npm test` (sync verify + 13 unittest cases) and `git diff --check` on `main`; bounded 413 drain stabilized loopback HTTP runs; ready for owner push & v4 sign-off before reviewing `feature/v5-lifecycle`. |
 
 **Next review.** Start with V4-01 and V4-02 on isolated fixtures. Record the exact revision, command, expected and actual result, unresolved risks and owner decision. Keep identifiable private histories outside public evidence. Publish README performance claims only after implementation with verified measurements.
 

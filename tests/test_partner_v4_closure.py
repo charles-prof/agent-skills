@@ -989,6 +989,16 @@ print(json.dumps({"pub": res, "fresh": fresh}))
                 proc.kill()
                 proc.wait(timeout=5)
 
+    def test_v4_07_behavioral_ci_contract(self) -> None:
+        """V4-07: Main CI workflow enforces both sync parity and behavioral test suite."""
+        workflow_path = REPO_ROOT / ".github" / "workflows" / "verify-sync.yml"
+        self.assertTrue(workflow_path.exists(), "verify-sync.yml must exist")
+        wf_text = workflow_path.read_text(encoding="utf-8")
+        self.assertIn("branches: [ main ]", wf_text)
+        self.assertIn("pip install --quiet jinja2", wf_text)
+        self.assertIn("npm test", wf_text)
+        self.assertIn("git diff --check", wf_text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,4 @@
-name: Verify Skills Sync
+name: Verify Skills Sync & Partner Tests
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
 
 jobs:
   verify:
-    name: Verify Flat/Nested Skills Sync
+    name: Verify Sync & V4 Behavioral Suite
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -19,5 +19,16 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Check flat/nested sync
-        run: python3 scripts/sync_skills.py --check
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Python test dependencies
+        run: python3 -m pip install --quiet jinja2
+
+      - name: Run sync verify and behavioral test suite
+        run: npm test
+
+      - name: Verify clean whitespace and diffs
+        run: git diff --check
