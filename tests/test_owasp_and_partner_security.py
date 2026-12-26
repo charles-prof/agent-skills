@@ -7,17 +7,22 @@ temporary directories so live user stores under ~/.agents/ are never touched.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
+import socket
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TIP_SCRIPTS = REPO_ROOT / "engineering" / "collaboration" / "trustable-intelligent-partner" / "scripts"
@@ -57,6 +62,11 @@ class TestPartnerSecurityAndIntegrity(unittest.TestCase):
             serve_dashboard.LATEST_SCAN_PATH,
             serve_dashboard.ANALYSIS_PATH,
             serve_dashboard.CONVERSATIONS_DB_PATH,
+            build_dashboard.MANAGING_DIR,
+            build_dashboard.PROJECTS_DB_PATH,
+            build_dashboard.LATEST_SCAN_PATH,
+            build_dashboard.PROJECTS_OUT_DIR,
+            build_dashboard.SNAPSHOT_META_PATH,
             storage_analyzer.ANALYSIS_PATH,
             projects_db.PROJECTS_DB_PATH,
             temporal_graph.get_global_db_path,
@@ -73,6 +83,11 @@ class TestPartnerSecurityAndIntegrity(unittest.TestCase):
         serve_dashboard.LATEST_SCAN_PATH = self.scan_path
         serve_dashboard.ANALYSIS_PATH = self.analysis_path
         serve_dashboard.CONVERSATIONS_DB_PATH = self.conv_db_path
+        build_dashboard.MANAGING_DIR = self.managing_dir
+        build_dashboard.PROJECTS_DB_PATH = self.projects_db_path
+        build_dashboard.LATEST_SCAN_PATH = self.scan_path
+        build_dashboard.PROJECTS_OUT_DIR = self.managing_dir / "projects"
+        build_dashboard.SNAPSHOT_META_PATH = self.managing_dir / "snapshot_meta.json"
         storage_analyzer.ANALYSIS_PATH = self.analysis_path
         projects_db.PROJECTS_DB_PATH = self.projects_db_path
         temporal_graph.get_global_db_path = lambda: self.graph_db_path
@@ -84,6 +99,11 @@ class TestPartnerSecurityAndIntegrity(unittest.TestCase):
             serve_dashboard.LATEST_SCAN_PATH,
             serve_dashboard.ANALYSIS_PATH,
             serve_dashboard.CONVERSATIONS_DB_PATH,
+            build_dashboard.MANAGING_DIR,
+            build_dashboard.PROJECTS_DB_PATH,
+            build_dashboard.LATEST_SCAN_PATH,
+            build_dashboard.PROJECTS_OUT_DIR,
+            build_dashboard.SNAPSHOT_META_PATH,
             storage_analyzer.ANALYSIS_PATH,
             projects_db.PROJECTS_DB_PATH,
             temporal_graph.get_global_db_path,
@@ -94,8 +114,11 @@ class TestPartnerSecurityAndIntegrity(unittest.TestCase):
             os.environ["HOME"] = self._orig_env_home
         self._tmp.cleanup()
 
-    def _start_server(self) -> tuple[serve_dashboard.ThreadingHTTPServer, int]:
-        server = serve_dashboard.ThreadingHTTPServer(("127.0.0.1", 0), serve_dashboard.DashboardRequestHandler)
+    def _start_server(
+        self,
+        handler_cls: type[serve_dashboard.DashboardRequestHandler] = serve_dashboard.DashboardRequestHandler,
+    ) -> tuple[serve_dashboard.ThreadingHTTPServer, int]:
+        server = serve_dashboard.ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
         port = server.server_address[1]
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -201,8 +224,239 @@ class TestPartnerSecurityAndIntegrity(unittest.TestCase):
                 method="POST",
             )
             with self.assertRaises(urllib.error.HTTPError) as ctx:
-                urllib.request.urlopen(req4)
+                urllib.request.urlopen(req4, timeout=5.0)
             self.assertEqual(ctx.exception.code, 413)
+
+            # Lying bounded Content-Length with empty body must NOT hang (times out cleanly to 413).
+            req4_empty = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/milestone/toggle",
+                data=b"",
+                headers={
+                    "Content-Type": "application/json",
+                    "Content-Length": str(serve_dashboard.MAX_JSON_BODY_BYTES + 8),
+                },
+                method="POST",
+            )
+            t0 = time.monotonic()
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req4_empty, timeout=5.0)
+            self.assertEqual(ctx.exception.code, 413)
+            self.assertEqual(ctx.exception.headers.get("Connection"), "close")
+            self.assertLess(time.monotonic() - t0, 4.0)
+
+            # Declared overflow above 2 MiB fast-rejects immediately without draining.
+            req4_huge = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/milestone/toggle",
+                data=b"",
+                headers={
+                    "Content-Type": "application/json",
+                    "Content-Length": str(serve_dashboard.MAX_JSON_BODY_BYTES * 2 + 8),
+                },
+                method="POST",
+            )
+            t0 = time.monotonic()
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req4_huge, timeout=5.0)
+            self.assertEqual(ctx.exception.code, 413)
+            self.assertEqual(ctx.exception.headers.get("Connection"), "close")
+            self.assertLess(time.monotonic() - t0, 0.5)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_ar01_http_timeouts_and_body_boundaries(self) -> None:
+        """AR-01: Timeout guards stop stalled/slow-drip/fake-length/EOF/header hangs and bad framing."""
+        with projects_db.connect_projects_db(self.projects_db_path) as conn:
+            conn.execute(
+                "INSERT INTO projects (slug, name, path, updated_at) VALUES (?, ?, ?, ?)",
+                ("demo", "Demo", str(self.home_dir), "2026-12-26T00:00:00Z"),
+            )
+            conn.execute(
+                "INSERT INTO project_milestones (id, project_slug, title, status) VALUES (1, 'demo', 'M1', 'planned')"
+            )
+            conn.commit()
+        conn.close()
+
+        class FastTimeoutHandler(serve_dashboard.DashboardRequestHandler):
+            timeout = 0.35
+            request_timeout = 0.35
+            drain_timeout = 0.35
+
+            def log_message(self, format: str, *args) -> None:  # noqa: A002
+                return
+
+        server, port = self._start_server(FastTimeoutHandler)
+        try:
+            def raw_exchange(raw_request: bytes, read_timeout: float = 3.0) -> bytes:
+                with socket.create_connection(("127.0.0.1", port), timeout=read_timeout) as sock:
+                    sock.sendall(raw_request)
+                    chunks = []
+                    while True:
+                        chunk = sock.recv(4096)
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                    return b"".join(chunks)
+
+            # 1. Exact MAX_JSON_BODY_BYTES valid JSON object is accepted (not 413).
+            prefix = b'{"id":1,"status":"done","pad":"'
+            suffix = b'"}'
+            pad_len = serve_dashboard.MAX_JSON_BODY_BYTES - len(prefix) - len(suffix)
+            exact_body = prefix + (b"a" * pad_len) + suffix
+            self.assertEqual(len(exact_body), serve_dashboard.MAX_JSON_BODY_BYTES)
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3.0)
+            conn.request(
+                "POST",
+                "/api/milestone/toggle",
+                body=exact_body,
+                headers={"Content-Type": "application/json", "Content-Length": str(len(exact_body))},
+            )
+            resp = conn.getresponse()
+            resp.read()
+            conn.close()
+            self.assertEqual(resp.status, 200)
+
+            # 2. Oversized non-JSON Content-Type triggers 413 before 415.
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3.0)
+            conn.request(
+                "POST",
+                "/api/milestone/toggle",
+                body=b"",
+                headers={
+                    "Content-Type": "text/plain",
+                    "Content-Length": str(serve_dashboard.MAX_JSON_BODY_BYTES * 2 + 16),
+                },
+            )
+            resp = conn.getresponse()
+            resp.read()
+            conn.close()
+            self.assertEqual(resp.status, 413)
+
+            # 3. Valid Content-Length with stalled empty body returns 408 + Connection: close.
+            raw = raw_exchange(
+                f"POST /api/milestone/toggle HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                "Content-Type: application/json\r\nContent-Length: 100\r\n\r\n".encode("ascii")
+            )
+            self.assertIn(b" 408 ", raw.split(b"\r\n", 1)[0])
+            self.assertIn(b"Connection: close", raw)
+
+            # 4. Slow-drip client (1 byte every 0.08s) still trips the total monotonic deadline (408).
+            t0 = time.monotonic()
+            with socket.create_connection(("127.0.0.1", port), timeout=3.0) as sock:
+                sock.sendall(
+                    f"POST /api/milestone/toggle HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                    "Content-Type: application/json\r\nContent-Length: 100\r\n\r\n".encode("ascii")
+                )
+                for _ in range(12):
+                    try:
+                        sock.sendall(b"{")
+                    except OSError:
+                        break
+                    time.sleep(0.08)
+                chunks = []
+                while True:
+                    try:
+                        chunk = sock.recv(4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                drip_resp = b"".join(chunks)
+            self.assertIn(b" 408 ", drip_resp.split(b"\r\n", 1)[0])
+            self.assertLess(time.monotonic() - t0, 2.0)
+
+            # 5. Truncated body (early EOF) returns 400 Incomplete request body.
+            with socket.create_connection(("127.0.0.1", port), timeout=3.0) as sock:
+                sock.sendall(
+                    f"POST /api/milestone/toggle HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                    "Content-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"id\":1".encode("ascii")
+                )
+                sock.shutdown(socket.SHUT_WR)
+                eof_chunks = []
+                while True:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        break
+                    eof_chunks.append(chunk)
+                eof_resp = b"".join(eof_chunks)
+            self.assertIn(b" 400 ", eof_resp.split(b"\r\n", 1)[0])
+            self.assertIn(b"Incomplete request body", eof_resp)
+
+            # 6. Slowloris stalled headers drop cleanly without hanging the server.
+            t0 = time.monotonic()
+            hdr_resp = raw_exchange(b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+            self.assertEqual(hdr_resp, b"")
+            self.assertLess(time.monotonic() - t0, 2.0)
+
+            # 7. Bad framing, Content-Length, UTF-8, and JSON shape edge cases.
+            bad_cases = [
+                (
+                    f"POST /api/milestone/toggle HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                    "Content-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n".encode("ascii"),
+                    b" 411 ",
+                ),
+                (
+                    f"POST /api/milestone/toggle HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                    "Content-Type: application/json\r\nContent-Length: abc\r\n\r\n".encode("ascii"),
+                    b" 400 ",
+                ),
+                (
+                    f"POST /api/milestone/toggle HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                    "Content-Type: application/json\r\nContent-Length: -5\r\n\r\n".encode("ascii"),
+                    b" 400 ",
+                ),
+                (
+                    f"POST /api/milestone/toggle HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                    "Content-Type: application/json\r\nContent-Length: 2\r\n\r\n".encode("ascii")
+                    + b"\xff\xfe",
+                    b" 400 ",
+                ),
+                (
+                    f"POST /api/milestone/toggle HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                    "Content-Type: application/json\r\nContent-Length: 4\r\n\r\n{bad".encode("ascii"),
+                    b" 400 ",
+                ),
+                (
+                    f"POST /api/milestone/toggle HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                    "Content-Type: application/json\r\nContent-Length: 5\r\n\r\n[1,2]".encode("ascii"),
+                    b" 400 ",
+                ),
+                (
+                    f"POST /api/milestone/toggle HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                    "Content-Type: application/json\r\nContent-Length: 0\r\n\r\n".encode("ascii"),
+                    b" 400 ",
+                ),
+            ]
+            for raw_req, expected_code in bad_cases:
+                res = raw_exchange(raw_req)
+                self.assertIn(expected_code, res.split(b"\r\n", 1)[0])
+
+            # 8. Subprocess timeout on /api/conversations/remember returns 504.
+            fake_remember = self.root / "remember.py"
+            fake_remember.write_text("# stub\n", encoding="utf-8")
+            with (
+                mock.patch.object(serve_dashboard, "TIP_REMEMBER_SCRIPT", fake_remember),
+                mock.patch.object(
+                    serve_dashboard.subprocess,
+                    "run",
+                    side_effect=subprocess.TimeoutExpired(cmd=["python3"], timeout=15.0),
+                ),
+            ):
+                req_rem = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/conversations/remember",
+                    data=json.dumps({"summary": "timeout test"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req_rem, timeout=3.0)
+                self.assertEqual(ctx.exception.code, 504)
+
+            # 9. Server stays completely healthy immediately after all timeout/abuse cases.
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2.0) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertTrue(json.load(resp).get("ok"))
         finally:
             server.shutdown()
             server.server_close()

@@ -18,6 +18,7 @@ import mimetypes
 import os
 import subprocess
 import sys
+import time
 import webbrowser
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -58,6 +59,9 @@ TIP_REMEMBER_SCRIPT = (
 ALLOWED_MILESTONE_STATUSES = {"planned", "in_progress", "done", "blocked"}
 MAX_JSON_BODY_BYTES = 1_048_576
 MAX_PREVIEW_BYTES = 25 * 1024 * 1024
+REQUEST_TIMEOUT_SECONDS = 10.0
+DRAIN_TIMEOUT_SECONDS = 1.5
+REMEMBER_SUBPROCESS_TIMEOUT_SECONDS = 15.0
 ALLOWED_STATIC_EXTS = frozenset({".html", ".js", ".css", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico"})
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
 
@@ -203,6 +207,10 @@ def rebuild_storage_surface() -> bool:
 class DashboardRequestHandler(BaseHTTPRequestHandler):
     """HTTP handler serving static dashboard assets and local SQLite write APIs."""
 
+    timeout = REQUEST_TIMEOUT_SECONDS
+    request_timeout = REQUEST_TIMEOUT_SECONDS
+    drain_timeout = DRAIN_TIMEOUT_SECONDS
+
     def _send_security_headers(self) -> None:
         """Apply baseline OWASP browser protection headers on local dashboard responses."""
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -216,9 +224,14 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self._send_security_headers()
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            self.close_connection = True
 
     def _verify_loopback_origin(self) -> tuple[bool, str]:
         """Block cross-origin CSRF POST requests and non-loopback Host headers."""
@@ -246,8 +259,67 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                     return False, f"Mismatched {header_name} port rejected."
         return True, ""
 
+    def _read_chunk_before_deadline(self, size: int, deadline: float) -> bytes:
+        """
+        Read up to `size` raw bytes from the client socket before `deadline`.
+
+        Uses `read1()` and temporarily clamps the socket timeout so a slow-drip
+        client cannot reset the timer forever by sending one byte per interval.
+        """
+        remaining_time = deadline - time.monotonic()
+        if remaining_time <= 0:
+            raise TimeoutError("Request body deadline exceeded.")
+        if self.connection is None:
+            return self.rfile.read1(size)
+        previous_timeout = self.connection.gettimeout()
+        self.connection.settimeout(max(0.05, remaining_time))
+        try:
+            return self.rfile.read1(size)
+        finally:
+            self.connection.settimeout(previous_timeout)
+
+    def _drain_bounded_body(self, length: int, deadline: float) -> bool:
+        """
+        Discard an oversized request body up to `length` bytes before `deadline`.
+
+        Keeps loopback clients from hitting a BrokenPipe race on small overflows
+        while capping wait time if the client stalls or declares a fake length.
+        """
+        remaining = length
+        while remaining > 0:
+            try:
+                chunk = self._read_chunk_before_deadline(min(remaining, 65536), deadline)
+            except TimeoutError:
+                return False
+            if not chunk:
+                return False
+            remaining -= len(chunk)
+        return True
+
+    def _read_exact_body(self, length: int, deadline: float) -> bytes:
+        """
+        Read exactly `length` bytes from the request body before `deadline`.
+
+        Rejects truncated uploads explicitly so callers never parse partial JSON.
+        """
+        chunks: list[bytes] = []
+        received = 0
+        while received < length:
+            chunk = self._read_chunk_before_deadline(min(length - received, 65536), deadline)
+            if not chunk:
+                self.close_connection = True
+                raise RequestValidationError(400, "Incomplete request body.")
+            chunks.append(chunk)
+            received += len(chunk)
+        return b"".join(chunks)
+
     def _read_json(self) -> dict:
-        """Parse the incoming JSON request body with strict size and content-type limits."""
+        """Parse the incoming JSON request body with strict size, timeout, and content-type limits."""
+        transfer_encoding = (self.headers.get("Transfer-Encoding") or "").strip().lower()
+        if transfer_encoding and transfer_encoding != "identity":
+            self.close_connection = True
+            raise RequestValidationError(411, "Transfer-Encoding is not supported; send Content-Length.")
+
         raw_len = (self.headers.get("Content-Length") or "0").strip()
         try:
             length = int(raw_len)
@@ -258,16 +330,13 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         if length == 0:
             return {}
         if length > MAX_JSON_BODY_BYTES:
-            # Drain a small bounded overflow (<= 2 MiB) so loopback HTTP clients receive
-            # the 413 status cleanly instead of a socket BrokenPipe race, while multi-MB
-            # payloads abort immediately with zero extra memory allocation.
+            # Drain a small bounded overflow (<= 2 MiB) within drain_timeout so
+            # loopback HTTP clients receive the 413 status cleanly instead of a
+            # BrokenPipe race, while stalled or multi-MB payloads close immediately.
             if length <= MAX_JSON_BODY_BYTES * 2:
-                remaining = length
-                while remaining > 0:
-                    chunk = self.rfile.read(min(remaining, 65536))
-                    if not chunk:
-                        break
-                    remaining -= len(chunk)
+                deadline = time.monotonic() + self.drain_timeout
+                if not self._drain_bounded_body(length, deadline):
+                    self.close_connection = True
             else:
                 self.close_connection = True
             raise RequestValidationError(413, "Request payload exceeds 1 MiB limit.")
@@ -276,7 +345,14 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         if ctype not in ("application/json", "application/problem+json", "text/json"):
             raise RequestValidationError(415, "Content-Type must be application/json.")
 
-        raw = self.rfile.read(length).decode("utf-8", errors="strict")
+        deadline = time.monotonic() + self.request_timeout
+        try:
+            raw_bytes = self._read_exact_body(length, deadline)
+        except TimeoutError as exc:
+            self.close_connection = True
+            raise RequestValidationError(408, "Request body timed out.") from exc
+
+        raw = raw_bytes.decode("utf-8", errors="strict")
         if not raw:
             return {}
         parsed = json.loads(raw)
@@ -735,7 +811,17 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 cmd.extend(["--project-dir", project_path])
             if rule:
                 cmd.extend(["--rule", rule])
-            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=REMEMBER_SUBPROCESS_TIMEOUT_SECONDS,
+                )
+            except subprocess.TimeoutExpired:
+                self._send_json({"ok": False, "error": "Memory checkpoint timed out."}, status=504)
+                return
             if proc.returncode != 0:
                 self._send_json({"ok": False, "error": proc.stderr or proc.stdout}, status=500)
                 return
