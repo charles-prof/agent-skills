@@ -590,6 +590,14 @@ def translate_natural_search(
                 elif not fallback_reason:
                     fallback_reason = err
 
+        if engine_used == "spice_rack_fts5" and not fallback_reason:
+            if provider_pref in ("auto", "cloud") and not status["allow_cloud_byok"]:
+                fallback_reason = "Cloud BYOK consent disabled in Settings"
+            elif provider_pref == "cloud" and not status["cloud_ready"]:
+                fallback_reason = "No Cloud BYOK key saved"
+            elif provider_pref == "local" and not (status.get("local_models") or []):
+                fallback_reason = "No local Ollama model available"
+
     latency_ms = max(1, int((time.monotonic() - t0) * 1000))
     why_matched = build_why_matched(norm_scope, final_filters, project_names, reason=reason)
     return {
