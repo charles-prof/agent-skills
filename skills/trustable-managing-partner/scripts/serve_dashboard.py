@@ -28,6 +28,10 @@ from ai_search import get_ai_search_status, translate_natural_search
 from build_dashboard import (
     generate_dashboard,
     get_shared_device_ai,
+    get_snapshot_freshness,
+    publish_offline_snapshot,
+    rebuild_single_project_page,
+    rebuild_storage_page,
     save_shared_device_ai_preferences,
 )
 from projects_db import MANAGING_DIR, PROJECTS_DB_PATH, connect_projects_db
@@ -158,9 +162,9 @@ def _authorize_storage_path(raw_path: str) -> tuple[bool, Path | None, str]:
 
 def rebuild_static_dashboard() -> bool:
     """
-    Regenerate the static dashboard HTML directly in-process after a mutation.
+    Publish the full staged offline snapshot directly in-process.
 
-    Avoids spawning a subprocess so updates finish instantly and any error is
+    Avoids spawning a subprocess so updates finish cleanly and any error is
     printed clearly in the Write Mode server console.
     """
     try:
@@ -168,6 +172,31 @@ def rebuild_static_dashboard() -> bool:
         return True
     except Exception as exc:  # noqa: BLE001
         print(f"[write-mode] rebuild failed: {exc}", flush=True)
+        return False
+
+
+def rebuild_project_surface(slug: str) -> bool:
+    """
+    Incrementally rebuild ONLY the edited project's static page (`projects/<slug>.html`).
+
+    Avoids re-rendering unrelated projects, storage scans, or conversation archives
+    while updating `snapshot_meta.json` to flag pending full publication.
+    """
+    try:
+        rebuild_single_project_page(slug)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        print(f"[write-mode] incremental rebuild failed for {slug}: {exc}", flush=True)
+        return False
+
+
+def rebuild_storage_surface() -> bool:
+    """Incrementally rebuild ONLY `storage.html` after storage or Device AI changes."""
+    try:
+        rebuild_storage_page()
+        return True
+    except Exception as exc:  # noqa: BLE001
+        print(f"[write-mode] storage rebuild failed: {exc}", flush=True)
         return False
 
 
@@ -313,6 +342,9 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 }
             )
             return
+        if path == "/api/snapshot/status":
+            self._send_json({"ok": True, "snapshot": get_snapshot_freshness()})
+            return
         if path == "/api/conversations":
             qs = parse_qs(parsed.query)
             q = (qs.get("q") or [""])[0].strip()
@@ -410,16 +442,31 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 return
 
             with connect_projects_db(PROJECTS_DB_PATH) as conn:
-                cur = conn.execute(
+                row = conn.execute(
+                    "SELECT project_slug FROM project_milestones WHERE id = ?",
+                    (milestone_id,),
+                ).fetchone()
+                if not row:
+                    self._send_json({"ok": False, "error": "Milestone not found"}, status=404)
+                    return
+                project_slug = str(row["project_slug"])
+                conn.execute(
                     "UPDATE project_milestones SET status = ? WHERE id = ?",
                     (new_status, milestone_id),
                 )
-                if cur.rowcount == 0:
-                    self._send_json({"ok": False, "error": "Milestone not found"}, status=404)
-                    return
 
-            rebuilt = rebuild_static_dashboard()
-            self._send_json({"ok": True, "id": milestone_id, "status": new_status, "rebuilt": rebuilt})
+            rebuilt = rebuild_project_surface(project_slug)
+            self._send_json(
+                {
+                    "ok": True,
+                    "id": milestone_id,
+                    "status": new_status,
+                    "project_slug": project_slug,
+                    "rebuilt": rebuilt,
+                    "rebuilt_scope": "single_page",
+                    "snapshot": get_snapshot_freshness(),
+                }
+            )
             return
 
         if path == "/api/milestone/add":
@@ -451,7 +498,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 )
                 milestone_id = cur.lastrowid
 
-            rebuilt = rebuild_static_dashboard()
+            rebuilt = rebuild_project_surface(project_slug)
             self._send_json(
                 {
                     "ok": True,
@@ -459,6 +506,8 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                     "project_slug": project_slug,
                     "title": title,
                     "rebuilt": rebuilt,
+                    "rebuilt_scope": "single_page",
+                    "snapshot": get_snapshot_freshness(),
                 }
             )
             return
@@ -522,36 +571,49 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                     self._send_json({"ok": False, "error": "Project not found"}, status=404)
                     return
 
-            rebuilt = rebuild_static_dashboard()
-            self._send_json({"ok": True, "slug": slug, "rebuilt": rebuilt})
+            rebuilt = rebuild_project_surface(slug)
+            self._send_json(
+                {
+                    "ok": True,
+                    "slug": slug,
+                    "rebuilt": rebuilt,
+                    "rebuilt_scope": "single_page",
+                    "snapshot": get_snapshot_freshness(),
+                }
+            )
+            return
+
+        if path == "/api/snapshot/publish":
+            summary = publish_offline_snapshot()
+            self._send_json(summary)
             return
 
         if path == "/api/storage/scan":
             roots = payload.get("roots")
             min_size_mb = float(payload.get("min_size_mb", 1.0))
             analysis = run_storage_analysis(roots=roots if isinstance(roots, list) else None, min_size_mb=min_size_mb, save=True)
-            rebuild_static_dashboard()
-            self._send_json({"ok": True, "analysis": analysis})
+            rebuild_storage_surface()
+            self._send_json({"ok": True, "analysis": analysis, "snapshot": get_snapshot_freshness()})
             return
 
         if path == "/api/storage/profile":
             action = str(payload.get("action", "")).strip()
             trait_id = payload.get("trait_id")
             profile = apply_profile_action(action, str(trait_id) if trait_id else None)
-            rebuild_static_dashboard()
-            self._send_json({"ok": True, "profile": profile})
+            rebuild_storage_surface()
+            self._send_json({"ok": True, "profile": profile, "snapshot": get_snapshot_freshness()})
             return
 
         if path == "/api/device-ai/rescan":
             profile = get_shared_device_ai(force_rescan=True)
-            rebuild_static_dashboard()
-            self._send_json({"ok": True, "device_ai": profile})
+            rebuild_storage_surface()
+            self._send_json({"ok": True, "device_ai": profile, "snapshot": get_snapshot_freshness()})
             return
 
         if path == "/api/device-ai/preferences":
             profile = save_shared_device_ai_preferences(payload if isinstance(payload, dict) else {})
-            rebuild_static_dashboard()
-            self._send_json({"ok": True, "device_ai": profile, "ai_search": get_ai_search_status()})
+            rebuild_storage_surface()
+            self._send_json({"ok": True, "device_ai": profile, "ai_search": get_ai_search_status(), "snapshot": get_snapshot_freshness()})
             return
 
         if path == "/api/ai-search":

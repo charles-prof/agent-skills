@@ -47,6 +47,17 @@
       </nav>
     </div>
     <div class="flex flex-wrap items-center gap-2">
+      {% set snap = snapshot_meta|default({}) %}
+      {% set is_stale = snap.get('state') == 'stale' or snap.get('dirty_after_live_edit') %}
+      <span id="snapshot-badge"
+        title="Published: {{ snap.get('published_display', 'Not published yet') }}"
+        class="px-2.5 py-1 rounded-full text-xs font-medium {{ 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200' if is_stale else 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' }}">
+        {% if is_stale %}Snapshot: Pending publish{% else %}Snapshot: {{ snap.get('published_display', 'Ready') }}{% endif %}
+      </span>
+      <button type="button" id="publish-snapshot-btn"
+        class="hidden px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-600 text-white hover:bg-amber-500 cursor-pointer">
+        Publish Snapshot
+      </button>
       <span id="mode-badge" class="px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300">Read Mode</span>
       {% block nav_links %}{% endblock %}
       <button type="button" id="theme-toggle" class="px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-emerald-500 cursor-pointer">

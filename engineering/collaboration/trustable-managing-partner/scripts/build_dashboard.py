@@ -11,19 +11,21 @@ to generate lightweight, non-tech-friendly static HTML in Read Mode:
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import sys
-from datetime import date, datetime, timedelta
+import uuid
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from conversation_archiver import DEFAULT_DB_PATH as CONVERSATIONS_DB_PATH, query_conversations
-from projects_db import list_milestones, list_projects
+from projects_db import PROJECTS_DB_PATH, connect_projects_db, list_milestones, list_projects
 from storage_analyzer import load_storage_analysis
-from storage_scan import LATEST_SCAN_PATH, MANAGING_DIR, load_reclaimed_summary
+from storage_scan import LATEST_SCAN_PATH, MANAGING_DIR, _atomic_write_json, load_reclaimed_summary
 
 TIP_SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "trustable-intelligent-partner" / "scripts"
 SHARED_DEVICE_AI_PATH = Path.home() / ".agents" / "partner" / "device_ai_profile.json"
@@ -79,9 +81,11 @@ def save_shared_device_ai_preferences(updates: dict) -> dict:
 DASHBOARD_PATH = MANAGING_DIR / "dashboard.html"
 STORAGE_PAGE_PATH = MANAGING_DIR / "storage.html"
 CONVERSATIONS_PAGE_PATH = MANAGING_DIR / "conversations.html"
+SNAPSHOT_META_PATH = MANAGING_DIR / "snapshot_meta.json"
 ASSETS_OUT_DIR = MANAGING_DIR / "assets"
 PROJECTS_OUT_DIR = MANAGING_DIR / "projects"
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
+IST_OFFSET = timezone(timedelta(hours=5, minutes=30))
 
 
 def parse_target_date(raw_target: str) -> date | None:
@@ -566,47 +570,308 @@ def build_artifact_sweep_items(
     return tagged
 
 
-def generate_dashboard() -> tuple[Path, int]:
+def _atomic_write_text(target: Path, content: str) -> None:
     """
-    Render `dashboard.html` and every `projects/<slug>.html` page in Read Mode.
+    Write text output atomically using a temporary sibling file and os.replace().
 
-    Returns the overview HTML path and the number of individual project pages
-    generated so the CLI can report a concise summary.
+    Guarantees static Read Mode pages are never left truncated mid-render.
     """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
+    tmp_path.write_text(content, encoding="utf-8")
+    os.replace(tmp_path, target)
+
+
+def _load_snapshot_meta() -> dict:
+    """Read snapshot_meta.json safely, returning empty defaults when missing."""
+    if not SNAPSHOT_META_PATH.exists():
+        return {}
+    try:
+        data = json.loads(SNAPSHOT_META_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def get_snapshot_freshness() -> dict:
+    """
+    Compare published offline HTML state against live SQLite writes.
+
+    Returns whether offline `file://` snapshots are `fresh`, `stale` after live
+    single-page edits or out-of-band DB writes, or `unbuilt`.
+    """
+    meta = _load_snapshot_meta()
+    published_at = str(meta.get("published_at") or "")
+    published_display = str(meta.get("published_display") or "Not published yet")
+    dirty_after_live_edit = bool(meta.get("dirty_after_live_edit", False))
+    pending_slugs = [str(s) for s in (meta.get("pending_slugs") or []) if str(s)]
+    live_edit_count = int(meta.get("live_edit_count") or 0)
+    last_live_edit_at = str(meta.get("last_live_edit_at") or "")
+    project_count = int(meta.get("project_count") or 0)
+
+    db_latest_at = ""
+    if PROJECTS_DB_PATH.exists():
+        try:
+            with connect_projects_db(PROJECTS_DB_PATH) as conn:
+                row = conn.execute("SELECT COALESCE(MAX(updated_at), '') FROM projects").fetchone()
+                db_latest_at = str(row[0] or "") if row else ""
+        except Exception:
+            db_latest_at = ""
+
+    if not DASHBOARD_PATH.exists() or not published_at:
+        state = "unbuilt"
+    elif dirty_after_live_edit or (db_latest_at and db_latest_at > published_at):
+        state = "stale"
+    else:
+        state = "fresh"
+
+    return {
+        "state": state,
+        "published_at": published_at,
+        "published_display": published_display,
+        "dirty_after_live_edit": dirty_after_live_edit or state == "stale",
+        "pending_slugs": pending_slugs,
+        "pending_count": max(live_edit_count, len(pending_slugs)) if state == "stale" else 0,
+        "last_live_edit_at": last_live_edit_at,
+        "db_latest_at": db_latest_at,
+        "project_count": project_count,
+    }
+
+
+def _create_jinja_env(snapshot_meta: dict | None = None) -> Environment:
+    """Create the autoescaping Jinja2 environment shared by full and incremental renderers."""
     env = Environment(
         loader=FileSystemLoader(str(TEMPLATES_DIR)),
         autoescape=select_autoescape(["html", "xml"]),
     )
-    overview_tpl = env.get_template("overview.html")
-    project_tpl = env.get_template("project.html")
+    env.globals["snapshot_meta"] = snapshot_meta or get_snapshot_freshness()
+    return env
 
+
+def _load_project_surface_context() -> dict:
+    """Load projects, milestones, scan items, collisions, and triplets for rendering."""
     raw_projects = list_projects()
     all_milestones = list_milestones()
     scan = json.loads(LATEST_SCAN_PATH.read_text(encoding="utf-8")) if LATEST_SCAN_PATH.exists() else {}
     scan_items = list(scan.get("items", [])) if isinstance(scan, dict) else []
+    today = date.today()
+    projects = enrich_projects(raw_projects, today)
+    collisions = detect_collisions(projects, window_days=3)
+    triplets_by_slug, graph_payload = build_triplets(projects, all_milestones)
+    return {
+        "today": today,
+        "projects": projects,
+        "all_milestones": all_milestones,
+        "scan": scan,
+        "scan_items": scan_items,
+        "collisions": collisions,
+        "triplets_by_slug": triplets_by_slug,
+        "graph_payload": graph_payload,
+    }
+
+
+def _render_single_project_html(project_tpl, p: dict, ctx: dict) -> str:
+    """Render HTML for one dedicated project detail page cleanly."""
+    slug = str(p["slug"])
+    today = ctx["today"]
+    proj_path = str(p["path"]).rstrip("/")
+    proj_milestones = [m for m in ctx["all_milestones"] if m["project_slug"] == slug]
+    proj_collisions = []
+    overlap_items = []
+    overlap_projects = []
+
+    if p.get("target_date_obj") is not None:
+        p_start = p.get("start_date_obj") or today
+        p_badge = (
+            f" <span style='opacity:.9;font-weight:500'>(~{p['daily_load_hours']}h/d)</span>"
+            if p.get("daily_load_hours") is not None
+            else ""
+        )
+        overlap_projects.append(p)
+        overlap_items.append(
+            {
+                "id": slug,
+                "content": f"<b>{p['name']}</b> (this project){p_badge}",
+                "start": p_start.isoformat(),
+                "end": p["target_date_obj"].isoformat(),
+                "style": (
+                    "background:linear-gradient(90deg,#2563eb 0%,#f59e0b 52%,#10b981 100%);"
+                    "color:#ffffff;border-color:#0f172a;border-radius:8px;font-weight:600;"
+                    "text-shadow:0 1px 2px rgba(0,0,0,0.45);"
+                ),
+            }
+        )
+
+    for c in ctx["collisions"]:
+        if c["a_slug"] == slug:
+            other_slug, other_name = str(c["b_slug"]), str(c["b_name"])
+        elif c["b_slug"] == slug:
+            other_slug, other_name = str(c["a_slug"]), str(c["a_name"])
+        else:
+            continue
+        proj_collisions.append({**c, "other_slug": other_slug, "other_name": other_name})
+        other_proj = next((x for x in ctx["projects"] if str(x["slug"]) == other_slug), None)
+        if other_proj and other_proj.get("target_date_obj") is not None:
+            o_start = other_proj.get("start_date_obj") or today
+            o_badge = (
+                f" <span style='opacity:.9;font-weight:500'>(~{other_proj['daily_load_hours']}h/d)</span>"
+                if other_proj.get("daily_load_hours") is not None
+                else ""
+            )
+            overlap_projects.append(other_proj)
+            overlap_items.append(
+                {
+                    "id": other_slug,
+                    "content": f"{other_name}{o_badge}",
+                    "start": o_start.isoformat(),
+                    "end": other_proj["target_date_obj"].isoformat(),
+                    "style": (
+                        "background:linear-gradient(90deg,#3b82f6 0%,#f59e0b 50%,#10b981 100%);"
+                        "color:#ffffff;border-color:#1e293b;border-radius:8px;"
+                        "text-shadow:0 1px 2px rgba(0,0,0,0.45);opacity:0.9;"
+                    ),
+                }
+            )
+
+    peak_load = compute_peak_daily_load(overlap_projects, today)
+    daily_slot_items = allocate_daily_work_slots(overlap_projects, slug, today)
+    timeline_items = daily_slot_items if daily_slot_items else overlap_items
+    proj_storage = [
+        item for item in ctx["scan_items"] if proj_path and str(item.get("path", "")).startswith(proj_path)
+    ]
+    return project_tpl.render(
+        project=p,
+        milestones=proj_milestones,
+        project_collisions=proj_collisions,
+        overlap_timeline=timeline_items,
+        uses_daily_slots=bool(daily_slot_items),
+        peak_load=peak_load,
+        triplets=ctx["triplets_by_slug"].get(slug, []),
+        storage_items=proj_storage,
+    )
+
+
+def rebuild_single_project_page(slug: str) -> dict:
+    """
+    Incrementally rebuild ONLY `projects/<slug>.html` after a live edit.
+
+    Skips unrelated project pages, storage scans, and conversation exports to keep
+    single-edit rebuild latency O(1), while marking `snapshot_meta.json` dirty so
+    the offline snapshot indicator prompts an explicit staged publish.
+    """
+    ctx = _load_project_surface_context()
+    target_proj = next((p for p in ctx["projects"] if str(p["slug"]) == slug), None)
+    if target_proj is None:
+        raise ValueError(f"Project slug not found for incremental rebuild: {slug}")
+
+    now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    meta = _load_snapshot_meta()
+    pending = [str(s) for s in (meta.get("pending_slugs") or []) if str(s)]
+    if slug not in pending:
+        pending.append(slug)
+    meta.update(
+        {
+            "schema_version": 1,
+            "dirty_after_live_edit": True,
+            "pending_slugs": pending,
+            "live_edit_count": int(meta.get("live_edit_count") or 0) + 1,
+            "last_live_edit_at": now_iso,
+            "project_count": len(ctx["projects"]),
+        }
+    )
+    meta["state"] = "stale"
+
+    env = _create_jinja_env(snapshot_meta=meta)
+    project_tpl = env.get_template("project.html")
+    page_html = _render_single_project_html(project_tpl, target_proj, ctx)
+    out_path = PROJECTS_OUT_DIR / f"{slug}.html"
+    _atomic_write_text(out_path, page_html)
+    _atomic_write_json(SNAPSHOT_META_PATH, meta)
+    return {
+        "ok": True,
+        "slug": slug,
+        "path": str(out_path),
+        "snapshot": get_snapshot_freshness(),
+    }
+
+
+def rebuild_storage_page() -> dict:
+    """Incrementally rebuild ONLY `storage.html` after a storage or Device AI change."""
+    ctx = _load_project_surface_context()
+    now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    meta = _load_snapshot_meta()
+    meta.update(
+        {
+            "schema_version": 1,
+            "dirty_after_live_edit": True,
+            "live_edit_count": int(meta.get("live_edit_count") or 0) + 1,
+            "last_live_edit_at": now_iso,
+            "project_count": len(ctx["projects"]),
+        }
+    )
+    meta["state"] = "stale"
+
+    env = _create_jinja_env(snapshot_meta=meta)
+    storage_tpl = env.get_template("storage.html")
+    storage_html = storage_tpl.render(
+        analysis=load_storage_analysis(),
+        artifact_items=build_artifact_sweep_items(ctx["scan_items"], ctx["projects"]),
+        device_ai=get_shared_device_ai(force_rescan=False),
+    )
+    _atomic_write_text(STORAGE_PAGE_PATH, storage_html)
+    _atomic_write_json(SNAPSHOT_META_PATH, meta)
+    return {"ok": True, "path": str(STORAGE_PAGE_PATH), "snapshot": get_snapshot_freshness()}
+
+
+def publish_offline_snapshot() -> dict:
+    """
+    Stage and atomically publish the full offline Read-Mode dashboard snapshot.
+
+    Renders all HTML pages into an isolated staging directory first; if any render
+    raises, existing offline pages remain untouched. On success, swaps pages into
+    place atomically and records a clean `fresh` status in `snapshot_meta.json`.
+    """
+    ctx = _load_project_surface_context()
+    projects = ctx["projects"]
+    today = ctx["today"]
+    collisions = ctx["collisions"]
+    scan = ctx["scan"]
+    scan_items = ctx["scan_items"]
+
+    now_utc = datetime.now(timezone.utc)
+    now_iso = now_utc.isoformat(timespec="seconds")
+    now_ist_label = now_utc.astimezone(IST_OFFSET).strftime("%d %b %H:%M IST")
+    fresh_meta = {
+        "schema_version": 1,
+        "state": "fresh",
+        "published_at": now_iso,
+        "published_display": now_ist_label,
+        "dirty_after_live_edit": False,
+        "pending_slugs": [],
+        "live_edit_count": 0,
+        "last_live_edit_at": "",
+        "project_count": len(projects),
+    }
+
+    env = _create_jinja_env(snapshot_meta=fresh_meta)
+    overview_tpl = env.get_template("overview.html")
+    project_tpl = env.get_template("project.html")
+    storage_tpl = env.get_template("storage.html")
+    conv_tpl = env.get_template("conversations.html")
+
     achievement_raw = load_reclaimed_summary()
     achievement = {
         "total_gb_label": f"{float(achievement_raw['total_gb']):.2f} GB",
         "badge": str(achievement_raw["badge"]),
         "next_target_label": f"{float(achievement_raw['next_target_gb']):.1f} GB",
     }
-
-    today = date.today()
-    projects = enrich_projects(raw_projects, today)
-    collisions = detect_collisions(projects, window_days=3)
-    triplets_by_slug, graph_payload = build_triplets(projects, all_milestones)
-
     kanban_columns = [
         {"key": "at_risk", "title": "At Risk / Overdue", "projects": [p for p in projects if p["kanban_col"] == "at_risk"]},
         {"key": "active", "title": "Active & On Track", "projects": [p for p in projects if p["kanban_col"] == "active"]},
         {"key": "on_hold", "title": "On Hold / Parked", "projects": [p for p in projects if p["kanban_col"] == "on_hold"]},
         {"key": "done", "title": "Completed", "projects": [p for p in projects if p["kanban_col"] == "done"]},
     ]
-
-    dated = sorted(
-        [p for p in projects if p["days_left"] is not None],
-        key=lambda p: int(p["days_left"]),
-    )
+    dated = sorted([p for p in projects if p["days_left"] is not None], key=lambda p: int(p["days_left"]))
     timeline_payload = {
         "labels": [str(p["name"]) for p in dated],
         "days": [int(p["days_left"]) for p in dated],
@@ -614,7 +879,6 @@ def generate_dashboard() -> tuple[Path, int]:
         "slugs": [str(p["slug"]) for p in dated],
         "dates": [str(p["timeline_target"]) for p in dated],
     }
-
     stats = {
         "total_count": len(projects),
         "active_count": sum(1 for p in projects if p["kanban_group"] == "active"),
@@ -623,123 +887,81 @@ def generate_dashboard() -> tuple[Path, int]:
     }
 
     MANAGING_DIR.mkdir(parents=True, exist_ok=True)
-    PROJECTS_OUT_DIR.mkdir(parents=True, exist_ok=True)
-    assets_src = TEMPLATES_DIR / "assets"
-    if assets_src.is_dir():
-        ASSETS_OUT_DIR.mkdir(parents=True, exist_ok=True)
-        for asset in assets_src.iterdir():
-            if asset.is_file():
-                shutil.copy2(asset, ASSETS_OUT_DIR / asset.name)
+    stage_dir = MANAGING_DIR / f".snapshot_stage_{uuid.uuid4().hex[:8]}"
+    stage_projects = stage_dir / "projects"
+    stage_projects.mkdir(parents=True, exist_ok=True)
 
-    overview_html = overview_tpl.render(
-        stats=stats,
-        achievement=achievement,
-        kanban_columns=kanban_columns,
-        collisions=collisions,
-        triplet_count=len(graph_payload["edges"]),
-        scan={
-            "scanned_at": str(scan.get("scanned_at", "Not scanned yet")),
-            "total_reclaimable_human": str(scan.get("total_reclaimable_human", "0 B")),
-        },
-        timeline_payload=timeline_payload,
-        storage_payload=build_storage_payload(scan_items),
-        graph_payload=graph_payload,
-    )
-    DASHBOARD_PATH.write_text(overview_html, encoding="utf-8")
-
-    storage_tpl = env.get_template("storage.html")
-    analysis_data = load_storage_analysis()
-    device_ai_data = get_shared_device_ai(force_rescan=False)
-    storage_html = storage_tpl.render(
-        analysis=analysis_data,
-        artifact_items=build_artifact_sweep_items(scan_items, projects),
-        device_ai=device_ai_data,
-    )
-    STORAGE_PAGE_PATH.write_text(storage_html, encoding="utf-8")
-
-    conv_tpl = env.get_template("conversations.html")
-    initial_convs = query_conversations(CONVERSATIONS_DB_PATH, limit=30, offset=0)
-    conv_html = conv_tpl.render(initial_payload=initial_convs)
-    CONVERSATIONS_PAGE_PATH.write_text(conv_html, encoding="utf-8")
-
-    for p in projects:
-        slug = str(p["slug"])
-        proj_path = str(p["path"]).rstrip("/")
-        proj_milestones = [m for m in all_milestones if m["project_slug"] == slug]
-        proj_collisions = []
-        overlap_items = []
-        overlap_projects = []
-        if p.get("target_date_obj") is not None:
-            p_start = p.get("start_date_obj") or today
-            p_badge = (
-                f" <span style='opacity:.9;font-weight:500'>(~{p['daily_load_hours']}h/d)</span>"
-                if p.get("daily_load_hours") is not None
-                else ""
-            )
-            overlap_projects.append(p)
-            overlap_items.append(
-                {
-                    "id": slug,
-                    "content": f"<b>{p['name']}</b> (this project){p_badge}",
-                    "start": p_start.isoformat(),
-                    "end": p["target_date_obj"].isoformat(),
-                    "style": (
-                        "background:linear-gradient(90deg,#2563eb 0%,#f59e0b 52%,#10b981 100%);"
-                        "color:#ffffff;border-color:#0f172a;border-radius:8px;font-weight:600;"
-                        "text-shadow:0 1px 2px rgba(0,0,0,0.45);"
-                    ),
-                }
-            )
-        for c in collisions:
-            if c["a_slug"] == slug:
-                other_slug, other_name = str(c["b_slug"]), str(c["b_name"])
-            elif c["b_slug"] == slug:
-                other_slug, other_name = str(c["a_slug"]), str(c["a_name"])
-            else:
-                continue
-            proj_collisions.append({**c, "other_slug": other_slug, "other_name": other_name})
-            other_proj = next((x for x in projects if str(x["slug"]) == other_slug), None)
-            if other_proj and other_proj.get("target_date_obj") is not None:
-                o_start = other_proj.get("start_date_obj") or today
-                o_badge = (
-                    f" <span style='opacity:.9;font-weight:500'>(~{other_proj['daily_load_hours']}h/d)</span>"
-                    if other_proj.get("daily_load_hours") is not None
-                    else ""
-                )
-                overlap_projects.append(other_proj)
-                overlap_items.append(
-                    {
-                        "id": other_slug,
-                        "content": f"{other_name}{o_badge}",
-                        "start": o_start.isoformat(),
-                        "end": other_proj["target_date_obj"].isoformat(),
-                        "style": (
-                            "background:linear-gradient(90deg,#3b82f6 0%,#f59e0b 50%,#10b981 100%);"
-                            "color:#ffffff;border-color:#1e293b;border-radius:8px;"
-                            "text-shadow:0 1px 2px rgba(0,0,0,0.45);opacity:0.9;"
-                        ),
-                    }
-                )
-        peak_load = compute_peak_daily_load(overlap_projects, today)
-        daily_slot_items = allocate_daily_work_slots(overlap_projects, slug, today)
-        # Prefer focused 10:30-12:30 / 13:30-15:30 daily blocks when daily loads are available.
-        timeline_items = daily_slot_items if daily_slot_items else overlap_items
-        proj_storage = [
-            item for item in scan_items if proj_path and str(item.get("path", "")).startswith(proj_path)
-        ]
-        page_html = project_tpl.render(
-            project=p,
-            milestones=proj_milestones,
-            project_collisions=proj_collisions,
-            overlap_timeline=timeline_items,
-            uses_daily_slots=bool(daily_slot_items),
-            peak_load=peak_load,
-            triplets=triplets_by_slug.get(slug, []),
-            storage_items=proj_storage,
+    try:
+        overview_html = overview_tpl.render(
+            stats=stats,
+            achievement=achievement,
+            kanban_columns=kanban_columns,
+            collisions=collisions,
+            triplet_count=len(ctx["graph_payload"]["edges"]),
+            scan={
+                "scanned_at": str(scan.get("scanned_at", "Not scanned yet")),
+                "total_reclaimable_human": str(scan.get("total_reclaimable_human", "0 B")),
+            },
+            timeline_payload=timeline_payload,
+            storage_payload=build_storage_payload(scan_items),
+            graph_payload=ctx["graph_payload"],
         )
-        (PROJECTS_OUT_DIR / f"{slug}.html").write_text(page_html, encoding="utf-8")
+        (stage_dir / "dashboard.html").write_text(overview_html, encoding="utf-8")
 
-    return DASHBOARD_PATH, len(projects)
+        storage_html = storage_tpl.render(
+            analysis=load_storage_analysis(),
+            artifact_items=build_artifact_sweep_items(scan_items, projects),
+            device_ai=get_shared_device_ai(force_rescan=False),
+        )
+        (stage_dir / "storage.html").write_text(storage_html, encoding="utf-8")
+
+        initial_convs = query_conversations(CONVERSATIONS_DB_PATH, limit=30, offset=0)
+        conv_html = conv_tpl.render(initial_payload=initial_convs)
+        (stage_dir / "conversations.html").write_text(conv_html, encoding="utf-8")
+
+        for p in projects:
+            slug = str(p["slug"])
+            page_html = _render_single_project_html(project_tpl, p, ctx)
+            (stage_projects / f"{slug}.html").write_text(page_html, encoding="utf-8")
+
+        # Promote staged bundle atomically into live Read Mode outputs.
+        PROJECTS_OUT_DIR.mkdir(parents=True, exist_ok=True)
+        assets_src = TEMPLATES_DIR / "assets"
+        if assets_src.is_dir():
+            ASSETS_OUT_DIR.mkdir(parents=True, exist_ok=True)
+            for asset in assets_src.iterdir():
+                if asset.is_file():
+                    shutil.copy2(asset, ASSETS_OUT_DIR / asset.name)
+
+        os.replace(stage_dir / "dashboard.html", DASHBOARD_PATH)
+        os.replace(stage_dir / "storage.html", STORAGE_PAGE_PATH)
+        os.replace(stage_dir / "conversations.html", CONVERSATIONS_PAGE_PATH)
+        for staged_proj in stage_projects.iterdir():
+            if staged_proj.is_file():
+                os.replace(staged_proj, PROJECTS_OUT_DIR / staged_proj.name)
+
+        _atomic_write_json(SNAPSHOT_META_PATH, fresh_meta)
+    finally:
+        if stage_dir.exists():
+            shutil.rmtree(stage_dir, ignore_errors=True)
+
+    return {
+        "ok": True,
+        "dashboard_path": str(DASHBOARD_PATH),
+        "project_count": len(projects),
+        "snapshot": get_snapshot_freshness(),
+    }
+
+
+def generate_dashboard() -> tuple[Path, int]:
+    """
+    Render `dashboard.html` and every `projects/<slug>.html` page in Read Mode.
+
+    Delegates cleanly to `publish_offline_snapshot()` so full offline publications
+    stage atomically and refresh `snapshot_meta.json`.
+    """
+    summary = publish_offline_snapshot()
+    return DASHBOARD_PATH, int(summary["project_count"])
 
 
 def main() -> int:

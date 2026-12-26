@@ -239,6 +239,39 @@
           document.querySelectorAll('.write-mode-only').forEach(function (el) {
             el.classList.remove('hidden');
           });
+          const syncSnapshotUi = function (snap) {
+            const snapBadge = document.getElementById('snapshot-badge');
+            const pubBtn = document.getElementById('publish-snapshot-btn');
+            if (!snap || !snapBadge) return;
+            const stale = snap.state === 'stale' || Boolean(snap.dirty_after_live_edit);
+            if (stale) {
+              snapBadge.textContent = 'Snapshot: Pending publish' + (snap.pending_count ? ' (' + snap.pending_count + ')' : '');
+              snapBadge.className = 'px-2.5 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200';
+              if (pubBtn) pubBtn.classList.remove('hidden');
+            } else {
+              snapBadge.textContent = 'Snapshot: ' + (snap.published_display || 'Fresh');
+              snapBadge.className = 'px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300';
+              if (pubBtn) pubBtn.classList.add('hidden');
+            }
+          };
+          apiFetch('/api/snapshot/status').then(function (sRes) {
+            if (sRes.ok && sRes.data && sRes.data.snapshot) syncSnapshotUi(sRes.data.snapshot);
+          }).catch(function () {});
+          const pubBtn = document.getElementById('publish-snapshot-btn');
+          if (pubBtn) {
+            pubBtn.addEventListener('click', function () {
+              pubBtn.disabled = true;
+              pubBtn.textContent = 'Publishing...';
+              apiFetch('/api/snapshot/publish', { method: 'POST', body: '{}' }).then(function (pRes) {
+                pubBtn.disabled = false;
+                pubBtn.textContent = 'Publish Snapshot';
+                if (pRes.ok && pRes.data && pRes.data.snapshot) syncSnapshotUi(pRes.data.snapshot);
+              }).catch(function () {
+                pubBtn.disabled = false;
+                pubBtn.textContent = 'Publish Snapshot';
+              });
+            });
+          }
           window.dispatchEvent(new CustomEvent('tmp:write-mode', { detail: res.data }));
         })
         .catch(function () {});

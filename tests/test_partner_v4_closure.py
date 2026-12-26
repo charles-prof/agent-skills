@@ -861,6 +861,134 @@ print(json.dumps({
         finally:
             storage_scan.TRASH_ROOT = orig_scan_trash
 
+    def test_v4_06_ar07_incremental_live_save_and_staged_snapshot_freshness(self) -> None:
+        """AR-07: Single-project live edits avoid full rebuilds; staged offline publish restores freshness."""
+        env = self._isolated_env()
+        alpha_dir = self.root / "proj-alpha"
+        beta_dir = self.root / "proj-beta"
+        alpha_dir.mkdir(parents=True, exist_ok=True)
+        beta_dir.mkdir(parents=True, exist_ok=True)
+
+        with projects_db.connect_projects_db(self.projects_db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO projects (slug, name, path, purpose, timeline_target, share_tier, approved_by_user, updated_at)
+                VALUES
+                  ('proj-alpha', 'Project Alpha', ?, 'Alpha goal', '2026-12-30', 'private', 1, '2026-12-26T00:00:00Z'),
+                  ('proj-beta',  'Project Beta',  ?, 'Beta goal',  '2026-12-31', 'private', 1, '2026-12-26T00:00:00Z')
+                """,
+                (str(alpha_dir), str(beta_dir)),
+            )
+            conn.execute(
+                """
+                INSERT INTO project_milestones (id, project_slug, title, due_date, matched_benefit, status)
+                VALUES
+                  (21, 'proj-alpha', 'Alpha Ship Gate', '2026-12-29', 'Fast check', 'planned'),
+                  (22, 'proj-beta',  'Beta Ship Gate',  '2026-12-30', 'Clean build', 'planned')
+                """
+            )
+
+        # Initial staged offline publish must succeed and report fresh state.
+        pub_probe = """
+import json
+import build_dashboard as bd
+res = bd.publish_offline_snapshot()
+fresh = bd.get_snapshot_freshness()
+print(json.dumps({"pub": res, "fresh": fresh}))
+"""
+        pub_run = subprocess.run([sys.executable, "-c", pub_probe], env=env, capture_output=True, text=True, check=True)
+        pub_out = json.loads(pub_run.stdout)
+        self.assertEqual(pub_out["fresh"]["state"], "fresh")
+        self.assertFalse(pub_out["fresh"]["dirty_after_live_edit"])
+
+        beta_html = self.managing_dir / "projects" / "proj-beta.html"
+        storage_html = self.managing_dir / "storage.html"
+        conv_html = self.managing_dir / "conversations.html"
+        alpha_html = self.managing_dir / "projects" / "proj-alpha.html"
+        dash_html = self.managing_dir / "dashboard.html"
+
+        port = self._free_port()
+        proc = subprocess.Popen(
+            [sys.executable, str(TMP_SCRIPTS / "serve_dashboard.py"), "--port", str(port)],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        try:
+            ready = False
+            for _ in range(40):
+                try:
+                    hc = http.client.HTTPConnection("127.0.0.1", port, timeout=1.0)
+                    hc.request("GET", "/api/health")
+                    hr = hc.getresponse()
+                    hr.read()
+                    hc.close()
+                    if hr.status == 200:
+                        ready = True
+                        break
+                except OSError:
+                    time.sleep(0.1)
+            self.assertTrue(ready)
+
+            before_inodes = {
+                "beta": (beta_html.stat().st_ino, beta_html.stat().st_mtime_ns),
+                "storage": (storage_html.stat().st_ino, storage_html.stat().st_mtime_ns),
+                "conv": (conv_html.stat().st_ino, conv_html.stat().st_mtime_ns),
+                "dash": (dash_html.stat().st_ino, dash_html.stat().st_mtime_ns),
+            }
+
+            headers = {
+                "Host": f"127.0.0.1:{port}",
+                "Origin": f"http://127.0.0.1:{port}",
+                "Content-Type": "application/json",
+            }
+            body = json.dumps({"id": 21, "status": "done"}).encode("utf-8")
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
+            c.request("POST", "/api/milestone/toggle", body=body, headers={**headers, "Content-Length": str(len(body))})
+            r = c.getresponse()
+            toggle_res = json.loads(r.read().decode("utf-8"))
+            c.close()
+
+            self.assertEqual(r.status, 200)
+            self.assertEqual(toggle_res.get("rebuilt_scope"), "single_page")
+            self.assertEqual(toggle_res.get("project_slug"), "proj-alpha")
+
+            # Alpha page reflects live edit immediately; unrelated pages remain untouched!
+            self.assertIn("bg-emerald", alpha_html.read_text(encoding="utf-8"))
+            self.assertEqual((beta_html.stat().st_ino, beta_html.stat().st_mtime_ns), before_inodes["beta"])
+            self.assertEqual((storage_html.stat().st_ino, storage_html.stat().st_mtime_ns), before_inodes["storage"])
+            self.assertEqual((conv_html.stat().st_ino, conv_html.stat().st_mtime_ns), before_inodes["conv"])
+            self.assertEqual((dash_html.stat().st_ino, dash_html.stat().st_mtime_ns), before_inodes["dash"])
+
+            # Freshness endpoint reports stale offline snapshot awaiting publish.
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
+            c.request("GET", "/api/snapshot/status")
+            r = c.getresponse()
+            status_res = json.loads(r.read().decode("utf-8"))
+            c.close()
+            self.assertEqual(r.status, 200)
+            self.assertEqual(status_res["snapshot"]["state"], "stale")
+            self.assertTrue(status_res["snapshot"]["dirty_after_live_edit"])
+
+            # Explicit offline snapshot publish updates all pages cleanly & marks fresh again.
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=3.0)
+            c.request("POST", "/api/snapshot/publish", body=b"{}", headers={**headers, "Content-Length": "2"})
+            r = c.getresponse()
+            pub_http = json.loads(r.read().decode("utf-8"))
+            c.close()
+            self.assertEqual(r.status, 200)
+            self.assertEqual(pub_http["snapshot"]["state"], "fresh")
+            self.assertFalse(pub_http["snapshot"]["dirty_after_live_edit"])
+            self.assertIn("1/1 steps", dash_html.read_text(encoding="utf-8"))
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+
 
 if __name__ == "__main__":
     unittest.main()
