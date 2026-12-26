@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "charnithi-partner-core"
+version = "5.0.0"
+description = "On-demand lifecycle services for TIP and TMP"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+tmp = ["jinja2>=3.1"]
+
+[project.scripts]
+partner = "partner_core.cli:main"
+
+[tool.setuptools]
+packages = ["partner_core"]

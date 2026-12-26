@@ -164,6 +164,13 @@ class TestPartnerSecurityAndIntegrity(unittest.TestCase):
                 self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
                 self.assertEqual(resp.headers.get("X-Frame-Options"), "DENY")
 
+            # The lifecycle panel receives inventory only, never store or backup paths.
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/lifecycle/status") as resp:
+                inventory = json.load(resp)
+                self.assertEqual(set(inventory), {"ok", "core_major", "partners"})
+                self.assertEqual(inventory["core_major"], 5)
+                self.assertEqual(set(inventory["partners"]), {"tip", "tmp"})
+
             # 2. Direct DB download over static handler is blocked (403).
             with self.assertRaises(urllib.error.HTTPError) as ctx:
                 urllib.request.urlopen(f"http://127.0.0.1:{port}/projects.db")
@@ -219,8 +226,11 @@ class TestPartnerSecurityAndIntegrity(unittest.TestCase):
 
             req4 = urllib.request.Request(
                 f"http://127.0.0.1:{port}/api/milestone/toggle",
-                data=b"x" * (serve_dashboard.MAX_JSON_BODY_BYTES + 8),
-                headers={"Content-Type": "application/json"},
+                # The handler rejects the declared size before consuming the body.
+                # Streaming a full MiB here races the server closing the connection.
+                data=b"",
+                headers={"Content-Type": "application/json",
+                         "Content-Length": str(serve_dashboard.MAX_JSON_BODY_BYTES + 8)},
                 method="POST",
             )
             with self.assertRaises(urllib.error.HTTPError) as ctx:
@@ -312,9 +322,11 @@ class TestPartnerSecurityAndIntegrity(unittest.TestCase):
                 headers={"Content-Type": "application/json", "Content-Length": str(len(exact_body))},
             )
             resp = conn.getresponse()
-            resp.read()
+            result = json.load(resp)
             conn.close()
             self.assertEqual(resp.status, 200)
+            self.assertTrue(result["rebuilt"])
+            self.assertTrue((self.managing_dir / "projects" / "demo.html").is_file())
 
             # 2. Oversized non-JSON Content-Type triggers 413 before 415.
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3.0)

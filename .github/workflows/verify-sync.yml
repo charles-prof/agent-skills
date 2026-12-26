@@ -22,12 +22,12 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
-      - name: Install Python test dependencies
-        run: python3 -m pip install --quiet jinja2
+      - name: Install Partner Core and dashboard dependencies
+        run: python3 -m pip install '.[tmp]'
 
-      - name: Run sync verify and behavioral test suite
+      - name: Verify mirrors and run partner regression tests
         run: npm test
 
       - name: Verify clean whitespace and diffs

@@ -650,8 +650,8 @@ def _create_jinja_env(snapshot_meta: dict | None = None) -> Environment:
 
 def _load_project_surface_context() -> dict:
     """Load projects, milestones, scan items, collisions, and triplets for rendering."""
-    raw_projects = list_projects()
-    all_milestones = list_milestones()
+    raw_projects = list_projects(PROJECTS_DB_PATH)
+    all_milestones = list_milestones(PROJECTS_DB_PATH)
     scan = json.loads(LATEST_SCAN_PATH.read_text(encoding="utf-8")) if LATEST_SCAN_PATH.exists() else {}
     scan_items = list(scan.get("items", [])) if isinstance(scan, dict) else []
     today = date.today()

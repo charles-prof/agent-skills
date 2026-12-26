@@ -411,6 +411,23 @@
     };
   }
 
+  const statusPanel = document.getElementById('partner-status');
+  if (statusPanel && location.protocol !== 'file:') {
+    statusPanel.parentElement.addEventListener('toggle', async function () {
+      if (!this.open) return;
+      statusPanel.textContent = 'Checking installation…';
+      try {
+        const response = await fetch('/api/lifecycle/status', { cache: 'no-store' });
+        const data = await response.json();
+        statusPanel.textContent = data.partners
+          ? 'Core v' + data.core_major + ' · TIP ' + data.partners.tip + ' · TMP ' + data.partners.tmp
+          : 'Core status unavailable. Check the server Python environment.';
+      } catch {
+        statusPanel.textContent = 'Status unavailable. Run partner doctor locally.';
+      }
+    });
+  }
+
   global.TmpUI = {
     esc: esc,
     cleanUserPrompt: cleanUserPrompt,

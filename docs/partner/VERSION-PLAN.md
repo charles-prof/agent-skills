@@ -6,13 +6,14 @@ updated: "2026-12-26"
 timezone: Asia/Kolkata
 owner: project-owner
 scope: [trustable-intelligent-partner, trustable-managing-partner, partner-core]
-current: v4-stable
-next_action: review-v5-integration
+current: v5-lifecycle-integrated
+stable_baseline: v4-stable
+next_action: evaluate-v5-release
 stable_signoff: accepted
 reviewed_main: "0ad2b0969c0e68014fad3cc6bf98580d026944bb"
 v5_branch: feature/v5-lifecycle
 v5_checkpoint: "9b2d006"
-v5_merge: on-hold
+v5_merge: integrated-locally
 program: TIP-TMP-RC1
 tags: [vision, faith, duty, version-history, references, release-planning, acceptance, ssot]
 ---
@@ -21,7 +22,7 @@ tags: [vision, faith, duty, version-history, references, release-planning, accep
 
 **Single source of truth for the partner project** · 26 December 2026
 
-**v4 stable** · The accepted baseline is `0ad2b09`. Review v5 lifecycle integration separately. The merge requires an owner decision.
+**v4 stable** · The accepted baseline is `0ad2b09`. v5 lifecycle management is integrated locally. Release acceptance remains open.
 
 [Vision and faith](#original-vision-and-faith) · [Version history](#why-each-version-exists) · [v4 acceptance](#v4-acceptance) · [v5 handoff](#v5-handoff) · [Roadmap](#where-the-larger-roadmap-fits) · [Updating this plan](#how-to-maintain-this-record)
 
@@ -64,7 +65,7 @@ Trust grows when people can inspect a recommendation, correct a misunderstanding
 | v1–v3 | Historical generations of the partner design | Reconstructed from Git. TIP and TMP evolved in parallel. No simultaneous pair of release tags is implied. |
 | v4-alpha | Attention, curation, conversation reading and progressive search | Historical implementation through `5680733`, followed by the closure work below. |
 | v4 stable | Owner-accepted baseline for existing functionality | DEC-040 · `0ad2b09`, including AR-06, AR-07 and the HTTP timeout fixes. |
-| v5 | Progressive lifecycle management and shared infrastructure | Rehearsed `feature/v5-lifecycle` at `9b2d006` against v4 stable. Merge on hold. |
+| v5 | Progressive lifecycle management and shared infrastructure | DEC-041 · Integrated `9b2d006` on local main from `99fe171`. See the [lifecycle guide](v5-lifecycle.md). |
 | TIP-TMP-RC1 | Planning identifier for the broader upgrade program | No evidence assigns the entire eight-phase program to v4. Future phase allocations remain open. |
 | agent-skills 1.4.0 | Version of the surrounding [skills catalog](../../package.json) | Independent of partner generations and the v5 Python package version. |
 
@@ -153,15 +154,17 @@ The [sleep and unwinding analogy](../../engineering/collaboration/trustable-inte
 
 The local branch contains checkpoint `945c6cf` and follow-up `9b2d006`. Its ten lifecycle tests and five existing tests passed together at checkpoint review. It provides managed skill operations, a read-only dashboard panel, opt-in health checks, single-store SQLite snapshots and migration rehearsal on a copy. A passing rehearsal does not authorize a live import, establish one project writer or complete DEC-036.
 
-Read the branch documents without switching away from v4.
+Inspect the original feature checkpoint and its history.
 
 ~~~sh
 git show feature/v5-lifecycle:docs/partner/v5-merge.md
 git show feature/v5-lifecycle:docs/partner/v5-lifecycle.md
-git log --oneline main..feature/v5-lifecycle
+git log --oneline 99fe171..9b2d006
 ~~~
 
-**Integration rehearsal · 26 December 2026.** A disposable checkout combined `0ad2b09` and `9b2d006` using Node 22 in CI, the TMP package extra and the matching workflow assertion. All 25 tests passed locally, along with `node --check` on `tmp_ui.js` and `git diff --cached --check`. Prepare the actual review branch from the latest main, verify the staged result and obtain the merge decision. Publication and live data cutover require separate decisions.
+**Integration rehearsal · 26 December 2026.** A disposable checkout combined `0ad2b09` and `9b2d006` using Node 22 in CI, the TMP package extra and the matching workflow assertion. All 25 tests passed locally, along with `node --check` on `tmp_ui.js` and `git diff --cached --check`.
+
+**DEC-041 · Local integration approved on 26 December 2026.** The review branch combined main `99fe171` with lifecycle `9b2d006`. The dashboard now uses the configured project database for incremental rendering. The HTTP test verifies the rebuilt page. All 25 tests passed with a disposable home, including recovery drills. The installed CLI reported core major 5 and previewed TIP installation without writing partner data. Publication and live data cutover require separate decisions.
 
 ## Where the larger roadmap fits
 
@@ -188,3 +191,4 @@ When an approved decision changes scope, update the header, affected version row
 |---|---|---|
 | 26 Dec 2026 | Established the version plan. v4-alpha remains under review and the v5 checkpoint stays separate. | Main `5680733`, local v5 `9b2d006`, owner discussion and linked records |
 | 26 Dec 2026 | DEC-040 supersedes the initial v4 review status. Accepted v4 stable and rehearsed v5 separately. | Main `0ad2b09`, lifecycle `9b2d006`, local verification above and owner direction |
+| 26 Dec 2026 | DEC-041 supersedes the v5 merge hold. Integrated the first lifecycle increment locally. | Owner approval, main `99fe171`, feature `9b2d006`, 25 passing tests |
