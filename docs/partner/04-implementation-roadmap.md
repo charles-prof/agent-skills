@@ -21,6 +21,8 @@ pending_at_initial_draft: [DEC-009, DEC-014, TA-01, TA-02, TA-03, TA-04]
 
 > **Later decisions.** The pending choices and phase dependencies below reflect the original proposal. See [BS-20261226-002](brainstorming/2026-12-26-0852-IST-partner-core-and-governance.md#what-earlier-documents-now-mean) for the human decisions that supersede them.
 
+The [partner version plan](VERSION-PLAN.md) governs current release scope and acceptance. These phases cover the broader upgrade program.
+
 ## Delivery strategy
 
 Start by reproducing the review findings with synthetic data. Protect access to local files and private memory before changing where projects live. Rehearse the migration separately from switching users to the new store. Preserve Trustable Intelligent Partner (TIP) and Trustable Managing Partner (TMP) as independently useful skills throughout.

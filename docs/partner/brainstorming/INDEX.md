@@ -7,6 +7,8 @@ visibility: sanitized
 
 # Partner brainstorming index
 
+For current release scope, sign-off and the later migration and lifecycle decisions (DEC-036–039), see the [partner version plan](../VERSION-PLAN.md).
+
 Read the latest applicable decision first. Follow earlier references for the original reasoning. Times use Asia/Kolkata.
 
 | 26 December 2026 | Record | Decisions |

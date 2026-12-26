@@ -15,7 +15,7 @@ tags: [codex, claude, antigravity, open-source, prompts, budgets, verification, 
 
 **Document 06 · 25–26 December 2026 · TIP × TMP release candidate**
 
-Start with **A1a**. Its only job is to establish what works today. Take the human review at the end of each phase before starting the next. The full plan covers 8 phases, 16 milestones and 32 independently addressable prompts.
+Check the [partner version plan](VERSION-PLAN.md) for the current release and accepted scope before selecting work. For a fresh run of the full program, start with **A1a**. Its only job is to establish what works today. Take the human review at the end of each phase before starting the next. The full plan covers 8 phases, 16 milestones and 32 independently addressable prompts.
 
 [Run one prompt](#run-one-prompt) · [Model choices](#model-choices) · [Budget](#project-budget) · [Prompt library](#prompt-library) · [Review record](#review-record)
 

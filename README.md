@@ -6,6 +6,8 @@ Skills encode software engineering best practices, verification runbooks, automa
 
 ---
 
+For TIP, TMP and Partner Core, start with the [version plan](docs/partner/VERSION-PLAN.md) for the founding vision, design references, current scope and release evidence.
+
 ## ⚡ Quick Start
 
 Fastest path — any agent, one command. The open **[skills CLI](https://github.com/vercel-labs/skills)** installs into 70+ agents (Claude Code, Cursor, Codex, Copilot, Cline, Antigravity, and more):

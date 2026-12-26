@@ -1,4 +1,6 @@
-## Next — Progressive Spaces-Homes AI Search (DRY & Restraint)
+## Progressive Spaces-Homes AI Search (DRY & Restraint)
+
+This is the original search brief. Use the [partner version plan](docs/partner/VERSION-PLAN.md#v4-acceptance) for current acceptance and release status.
 
 Reference: https://www.herrymakker.com/work/spaces-homes
 
