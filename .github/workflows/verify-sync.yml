@@ -19,5 +19,12 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Check flat/nested sync
-        run: python3 scripts/sync_skills.py --check
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Partner Core and dashboard dependencies
+        run: python3 -m pip install '.[tmp]'
+
+      - name: Verify mirrors and run partner regression tests
+        run: npm test

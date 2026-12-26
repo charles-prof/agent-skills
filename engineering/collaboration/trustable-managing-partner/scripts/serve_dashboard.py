@@ -277,6 +277,20 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
+        if path == "/api/lifecycle/status":
+            # Display limited inventory only. No browser endpoint may change installations.
+            try:
+                from partner_core.lifecycle import Lifecycle, ERRORS
+            except ImportError:
+                self._send_json({"ok": False, "state": "unavailable"})
+                return
+            try:
+                report = Lifecycle(skills=Path(__file__).resolve().parents[2]).status()
+                self._send_json({"ok": report["ok"], "core_major": report["core_major"],
+                                 "partners": report["partners"]})
+            except ERRORS:
+                self._send_json({"ok": False, "state": "unknown"})
+            return
         if path == "/api/health":
             self._send_json(
                 {
