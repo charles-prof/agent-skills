@@ -297,6 +297,8 @@ def cmd_query(args: argparse.Namespace) -> None:
           AND (valid_to IS NULL OR valid_to >= ?)
     """
     params: list[object] = [as_of, as_of]
+    if getattr(args, "audience", "private") == "mentor-safe":
+        sql += " AND share_tier = 'mentor-safe'"
     if args.subject:
         sql += " AND subject = ?"
         params.append(args.subject)
@@ -459,15 +461,16 @@ def cmd_hybrid_search(args: argparse.Namespace) -> None:
     k = 60.0
 
     with connect_sqlite(db_path) as conn:
+        audience = getattr(args, "audience", "private")
+        base_sql = """
+            SELECT * FROM temporal_triplets
+            WHERE valid_from <= ? AND (valid_to IS NULL OR valid_to >= ?)
+        """
+        if audience == "mentor-safe":
+            base_sql += " AND share_tier = 'mentor-safe'"
         all_rows = [
             dict(r)
-            for r in conn.execute(
-                """
-                SELECT * FROM temporal_triplets
-                WHERE valid_from <= ? AND (valid_to IS NULL OR valid_to >= ?)
-                """,
-                (as_of, as_of),
-            ).fetchall()
+            for r in conn.execute(base_sql, (as_of, as_of)).fetchall()
         ]
         by_id = {r["id"]: r for r in all_rows}
 
@@ -628,6 +631,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_hs.add_argument("--at", default="")
     p_hs.add_argument("--depth", type=int, default=2)
     p_hs.add_argument("--limit", type=int, default=10)
+    p_hs.add_argument("--audience", default="private", choices=("private", "mentor-safe"))
     p_hs.add_argument("--json", action="store_true")
     p_hs.set_defaults(func=cmd_hybrid_search)
 
@@ -648,6 +652,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_q.add_argument("--subject", default="")
     p_q.add_argument("--predicate", default="")
     p_q.add_argument("--at", default="")
+    p_q.add_argument("--audience", default="private", choices=("private", "mentor-safe"))
     p_q.add_argument("--limit", type=int, default=30)
     p_q.add_argument("--json", action="store_true")
     p_q.set_defaults(func=cmd_query)

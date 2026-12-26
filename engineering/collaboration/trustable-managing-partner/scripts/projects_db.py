@@ -132,22 +132,52 @@ def migrate_from_legacy(
 
         milestone_count = 0
         for row in milestones:
-            cur = dst.execute(
-                """
-                INSERT OR IGNORE INTO project_milestones (
-                    id, project_slug, title, due_date, matched_benefit, share_tier, status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    row["id"],
-                    row["project_slug"],
-                    row["title"],
-                    row["due_date"],
-                    row["matched_benefit"],
-                    row["share_tier"],
-                    row["status"],
-                ),
-            )
+            # Skip idempotently when the same project + title already exists in destination.
+            duplicate = dst.execute(
+                "SELECT 1 FROM project_milestones WHERE project_slug = ? AND title = ?",
+                (row["project_slug"], row["title"]),
+            ).fetchone()
+            if duplicate:
+                continue
+
+            # Preserve legacy numeric ID only when unoccupied; avoid silent drops on ID collision.
+            id_taken = dst.execute(
+                "SELECT 1 FROM project_milestones WHERE id = ?",
+                (row["id"],),
+            ).fetchone()
+            if id_taken:
+                cur = dst.execute(
+                    """
+                    INSERT INTO project_milestones (
+                        project_slug, title, due_date, matched_benefit, share_tier, status
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        row["project_slug"],
+                        row["title"],
+                        row["due_date"],
+                        row["matched_benefit"],
+                        row["share_tier"],
+                        row["status"],
+                    ),
+                )
+            else:
+                cur = dst.execute(
+                    """
+                    INSERT INTO project_milestones (
+                        id, project_slug, title, due_date, matched_benefit, share_tier, status
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        row["id"],
+                        row["project_slug"],
+                        row["title"],
+                        row["due_date"],
+                        row["matched_benefit"],
+                        row["share_tier"],
+                        row["status"],
+                    ),
+                )
             milestone_count += cur.rowcount
 
         dst.commit()

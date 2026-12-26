@@ -25,6 +25,57 @@ from projects_db import list_milestones, list_projects
 from storage_analyzer import load_storage_analysis
 from storage_scan import LATEST_SCAN_PATH, MANAGING_DIR, load_reclaimed_summary
 
+TIP_SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "trustable-intelligent-partner" / "scripts"
+SHARED_DEVICE_AI_PATH = Path.home() / ".agents" / "partner" / "device_ai_profile.json"
+
+
+def _load_device_ai_module():
+    """Import TIP's device_ai module cleanly without duplicating hardware detection (DRY)."""
+    if not (TIP_SCRIPTS_DIR / "device_ai.py").exists():
+        return None
+    if str(TIP_SCRIPTS_DIR) not in sys.path:
+        sys.path.insert(0, str(TIP_SCRIPTS_DIR))
+    import device_ai  # type: ignore
+    return device_ai
+
+
+def get_shared_device_ai(force_rescan: bool = False) -> dict:
+    """Return shared Device AI capability profile from TIP or cached JSON."""
+    from ai_search import read_daily_usage
+
+    mod = _load_device_ai_module()
+    if mod is not None:
+        profile = mod.load_or_detect_device_ai(force_rescan=force_rescan)
+        profile["daily_usage"] = read_daily_usage()
+        return profile
+    if SHARED_DEVICE_AI_PATH.exists():
+        try:
+            profile = json.loads(SHARED_DEVICE_AI_PATH.read_text(encoding="utf-8"))
+            if isinstance(profile, dict):
+                profile["daily_usage"] = read_daily_usage()
+                return profile
+        except Exception:
+            pass
+    return {
+        "assessment": {"tier_label": "Unknown", "cooking_badge": "Spice Rack (FTS5)", "warnings": []},
+        "preferences": {},
+        "daily_usage": read_daily_usage(),
+    }
+
+
+def save_shared_device_ai_preferences(updates: dict) -> dict:
+    """Persist Device AI mode & budget updates into shared device_ai_profile.json."""
+    mod = _load_device_ai_module()
+    if mod is not None:
+        return mod.update_device_ai_preferences(updates)
+    profile = get_shared_device_ai(force_rescan=False)
+    prefs = dict(profile.get("preferences") or {})
+    prefs.update(updates)
+    profile["preferences"] = prefs
+    SHARED_DEVICE_AI_PATH.parent.mkdir(parents=True, exist_ok=True)
+    SHARED_DEVICE_AI_PATH.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
+    return profile
+
 DASHBOARD_PATH = MANAGING_DIR / "dashboard.html"
 STORAGE_PAGE_PATH = MANAGING_DIR / "storage.html"
 CONVERSATIONS_PAGE_PATH = MANAGING_DIR / "conversations.html"
@@ -590,24 +641,25 @@ def generate_dashboard() -> tuple[Path, int]:
             "scanned_at": str(scan.get("scanned_at", "Not scanned yet")),
             "total_reclaimable_human": str(scan.get("total_reclaimable_human", "0 B")),
         },
-        timeline_payload_json=json.dumps(timeline_payload),
-        storage_payload_json=json.dumps(build_storage_payload(scan_items)),
-        graph_payload_json=json.dumps(graph_payload),
+        timeline_payload=timeline_payload,
+        storage_payload=build_storage_payload(scan_items),
+        graph_payload=graph_payload,
     )
     DASHBOARD_PATH.write_text(overview_html, encoding="utf-8")
 
     storage_tpl = env.get_template("storage.html")
     analysis_data = load_storage_analysis()
+    device_ai_data = get_shared_device_ai(force_rescan=False)
     storage_html = storage_tpl.render(
         analysis=analysis_data,
-        analysis_json=json.dumps(analysis_data),
-        artifact_items_json=json.dumps(build_artifact_sweep_items(scan_items, projects)),
+        artifact_items=build_artifact_sweep_items(scan_items, projects),
+        device_ai=device_ai_data,
     )
     STORAGE_PAGE_PATH.write_text(storage_html, encoding="utf-8")
 
     conv_tpl = env.get_template("conversations.html")
     initial_convs = query_conversations(CONVERSATIONS_DB_PATH, limit=30, offset=0)
-    conv_html = conv_tpl.render(initial_payload_json=json.dumps(initial_convs))
+    conv_html = conv_tpl.render(initial_payload=initial_convs)
     CONVERSATIONS_PAGE_PATH.write_text(conv_html, encoding="utf-8")
 
     for p in projects:
@@ -679,7 +731,7 @@ def generate_dashboard() -> tuple[Path, int]:
             project=p,
             milestones=proj_milestones,
             project_collisions=proj_collisions,
-            overlap_timeline_json=json.dumps(timeline_items),
+            overlap_timeline=timeline_items,
             uses_daily_slots=bool(daily_slot_items),
             peak_load=peak_load,
             triplets=triplets_by_slug.get(slug, []),

@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
+import os
 import subprocess
 import sys
 import webbrowser
@@ -23,10 +24,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from build_dashboard import generate_dashboard
+from ai_search import get_ai_search_status, translate_natural_search
+from build_dashboard import (
+    generate_dashboard,
+    get_shared_device_ai,
+    save_shared_device_ai_preferences,
+)
 from projects_db import MANAGING_DIR, PROJECTS_DB_PATH, connect_projects_db
-from storage_analyzer import load_storage_analysis, quarantine_files, run_storage_analysis
+from storage_analyzer import ANALYSIS_PATH, load_storage_analysis, quarantine_files, run_storage_analysis
 from storage_profile import apply_profile_action
+from storage_scan import LATEST_SCAN_PATH
 from conversation_archiver import (
     DEFAULT_DB_PATH as CONVERSATIONS_DB_PATH,
     archive_conversation,
@@ -45,6 +52,108 @@ TIP_REMEMBER_SCRIPT = (
 )
 
 ALLOWED_MILESTONE_STATUSES = {"planned", "in_progress", "done", "blocked"}
+MAX_JSON_BODY_BYTES = 1_048_576
+MAX_PREVIEW_BYTES = 25 * 1024 * 1024
+ALLOWED_STATIC_EXTS = frozenset({".html", ".js", ".css", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico"})
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
+
+
+class RequestValidationError(Exception):
+    """Structured HTTP input/authorization validation failure."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def _blocked_sensitive_roots() -> tuple[Path, ...]:
+    """Return sensitive credential, partner state, and OS directories off-limits to storage web routes."""
+    home = Path.home()
+    candidates = [
+        home / ".ssh",
+        home / ".gnupg",
+        home / ".agents",
+        home / ".gemini",
+        Path("/etc"),
+        Path("/usr"),
+        Path("/bin"),
+        Path("/sbin"),
+        Path("/var"),
+        Path("/boot"),
+        Path("/root"),
+        Path("/proc"),
+        Path("/sys"),
+    ]
+    return tuple(p.resolve() for p in candidates)
+
+
+def _collect_authorized_storage_targets() -> tuple[set[Path], list[Path]]:
+    """Collect approved item paths and scan roots from saved scan/analysis reports."""
+    exact_paths: set[Path] = set()
+    allowed_roots: list[Path] = []
+
+    if LATEST_SCAN_PATH.exists():
+        try:
+            scan = json.loads(LATEST_SCAN_PATH.read_text(encoding="utf-8"))
+            for r in scan.get("roots") or []:
+                if r:
+                    allowed_roots.append(Path(str(r)).expanduser().resolve())
+            for it in scan.get("items") or []:
+                p = it.get("path")
+                if p:
+                    exact_paths.add(Path(str(p)).expanduser().resolve())
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    if ANALYSIS_PATH.exists():
+        try:
+            analysis = json.loads(ANALYSIS_PATH.read_text(encoding="utf-8"))
+            for r in analysis.get("roots") or []:
+                if r:
+                    allowed_roots.append(Path(str(r)).expanduser().resolve())
+            for grp in analysis.get("duplicate_groups") or []:
+                for it in grp.get("items") or []:
+                    p = it.get("path")
+                    if p:
+                        exact_paths.add(Path(str(p)).expanduser().resolve())
+            for it in analysis.get("huge_files") or []:
+                p = it.get("path")
+                if p:
+                    exact_paths.add(Path(str(p)).expanduser().resolve())
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    dedup_roots = list(dict.fromkeys(allowed_roots))
+    return exact_paths, dedup_roots
+
+
+def _authorize_storage_path(raw_path: str) -> tuple[bool, Path | None, str]:
+    """Validate that a preview/quarantine path is a non-escaping, approved user scan target."""
+    if not raw_path or "\x00" in raw_path:
+        return False, None, "Invalid file path."
+    candidate = Path(raw_path).expanduser()
+    try:
+        resolved = Path(os.path.realpath(str(candidate)))
+    except OSError:
+        return False, None, "Unable to resolve path."
+
+    for sensitive in _blocked_sensitive_roots():
+        if resolved == sensitive or resolved.is_relative_to(sensitive):
+            return False, None, "Access to protected system or credential paths is forbidden."
+
+    if candidate.is_symlink():
+        parent_real = Path(os.path.realpath(str(candidate.parent)))
+        if not resolved.is_relative_to(parent_real):
+            return False, None, "Symlinks escaping their directory are not permitted."
+
+    exact_paths, allowed_roots = _collect_authorized_storage_targets()
+    if resolved in exact_paths:
+        return True, resolved, ""
+    for root in allowed_roots:
+        if resolved.is_relative_to(root) and resolved != root:
+            return True, resolved, ""
+    return False, None, "Path is not within approved storage scan items or roots."
 
 
 def rebuild_static_dashboard() -> bool:
@@ -65,29 +174,89 @@ def rebuild_static_dashboard() -> bool:
 class DashboardRequestHandler(BaseHTTPRequestHandler):
     """HTTP handler serving static dashboard assets and local SQLite write APIs."""
 
+    def _send_security_headers(self) -> None:
+        """Apply baseline OWASP browser protection headers on local dashboard responses."""
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "same-origin")
+
     def _send_json(self, payload: dict, status: int = 200) -> None:
-        """Send a UTF-8 JSON response with explicit content length."""
+        """Send a UTF-8 JSON response with explicit content length and security headers."""
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self._send_security_headers()
         self.end_headers()
         self.wfile.write(body)
 
+    def _verify_loopback_origin(self) -> tuple[bool, str]:
+        """Block cross-origin CSRF POST requests and non-loopback Host headers."""
+        raw_host = (self.headers.get("Host") or "").strip()
+        if raw_host:
+            host_only = urlparse(f"http://{raw_host}").hostname or ""
+            if host_only.lower() not in LOOPBACK_HOSTS:
+                return False, f"Non-loopback Host '{host_only}' rejected."
+
+        fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if fetch_site == "cross-site":
+            return False, "Cross-site state-changing request rejected."
+
+        for header_name in ("Origin", "Referer"):
+            header_val = (self.headers.get(header_name) or "").strip()
+            if not header_val:
+                continue
+            parsed = urlparse(header_val)
+            origin_host = (parsed.hostname or "").lower()
+            if origin_host not in LOOPBACK_HOSTS:
+                return False, f"Unauthorized {header_name} host rejected."
+            if raw_host:
+                host_port = urlparse(f"http://{raw_host}").port
+                if host_port and parsed.port and parsed.port != host_port:
+                    return False, f"Mismatched {header_name} port rejected."
+        return True, ""
+
     def _read_json(self) -> dict:
-        """Parse the incoming JSON request body safely."""
-        length = int(self.headers.get("Content-Length", "0") or 0)
-        if length <= 0:
+        """Parse the incoming JSON request body with strict size and content-type limits."""
+        raw_len = (self.headers.get("Content-Length") or "0").strip()
+        try:
+            length = int(raw_len)
+        except ValueError as exc:
+            raise RequestValidationError(400, "Invalid Content-Length header.") from exc
+        if length < 0:
+            raise RequestValidationError(400, "Negative Content-Length header.")
+        if length == 0:
             return {}
-        raw = self.rfile.read(length).decode("utf-8")
-        return json.loads(raw) if raw else {}
+        if length > MAX_JSON_BODY_BYTES:
+            raise RequestValidationError(413, "Request payload exceeds 1 MiB limit.")
+
+        ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if ctype not in ("application/json", "application/problem+json", "text/json"):
+            raise RequestValidationError(415, "Content-Type must be application/json.")
+
+        raw = self.rfile.read(length).decode("utf-8", errors="strict")
+        if not raw:
+            return {}
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            raise RequestValidationError(400, "JSON body must be an object.")
+        return parsed
 
     def _serve_static(self, rel_path: str) -> None:
-        """Serve a file from `MANAGING_DIR` while blocking path traversal."""
-        cleaned = rel_path.lstrip("/") or "dashboard.html"
-        target = (MANAGING_DIR / cleaned).resolve()
-        if not str(target).startswith(str(MANAGING_DIR.resolve())) or not target.is_file():
+        """Serve only published web assets under MANAGING_DIR, blocking DBs and traversals."""
+        cleaned = (rel_path or "/").lstrip("/") or "dashboard.html"
+        if "\x00" in cleaned or cleaned.startswith(".") or "/." in cleaned:
             self._send_json({"ok": False, "error": "Not found"}, status=404)
+            return
+        root = MANAGING_DIR.resolve()
+        candidate = root / cleaned
+        target = candidate.resolve()
+        if not target.is_relative_to(root) or not target.is_file():
+            self._send_json({"ok": False, "error": "Not found"}, status=404)
+            return
+        if target.suffix.lower() not in ALLOWED_STATIC_EXTS:
+            self._send_json({"ok": False, "error": "Asset type forbidden"}, status=403)
             return
 
         content_type, _ = mimetypes.guess_type(str(target))
@@ -96,6 +265,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type or "application/octet-stream")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store, must-revalidate")
+        self._send_security_headers()
         self.end_headers()
         self.wfile.write(data)
 
@@ -118,6 +288,15 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/storage/analysis":
             self._send_json({"ok": True, "analysis": load_storage_analysis()})
+            return
+        if path == "/api/device-ai":
+            self._send_json(
+                {
+                    "ok": True,
+                    "device_ai": get_shared_device_ai(force_rescan=False),
+                    "ai_search": get_ai_search_status(),
+                }
+            )
             return
         if path == "/api/conversations":
             qs = parse_qs(parsed.query)
@@ -164,9 +343,16 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/storage/preview":
             qs = parse_qs(parsed.query)
             raw_path = (qs.get("path") or [""])[0]
-            target = Path(raw_path).expanduser().resolve() if raw_path else None
-            if not target or not target.exists() or not target.is_file():
+            allowed, target, reason = _authorize_storage_path(raw_path)
+            if not allowed or not target:
+                self._send_json({"ok": False, "error": reason or "Forbidden preview path"}, status=403)
+                return
+            if not target.exists() or not target.is_file():
                 self._send_json({"ok": False, "error": "Preview file not found"}, status=404)
+                return
+            size = target.stat().st_size
+            if size > MAX_PREVIEW_BYTES:
+                self._send_json({"ok": False, "error": "Preview file exceeds 25 MiB limit"}, status=413)
                 return
             content_type, _ = mimetypes.guess_type(str(target))
             data = target.read_bytes()
@@ -174,6 +360,8 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", content_type or "application/octet-stream")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Disposition", "inline")
+            self._send_security_headers()
             self.end_headers()
             self.wfile.write(data)
             return
@@ -181,10 +369,18 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         """Handle milestone status toggles and project timeline updates."""
+        origin_ok, origin_err = self._verify_loopback_origin()
+        if not origin_ok:
+            self._send_json({"ok": False, "error": origin_err}, status=403)
+            return
+
         path = urlparse(self.path).path
         try:
             payload = self._read_json()
-        except json.JSONDecodeError:
+        except RequestValidationError as exc:
+            self._send_json({"ok": False, "error": exc.message}, status=exc.status)
+            return
+        except (json.JSONDecodeError, UnicodeDecodeError):
             self._send_json({"ok": False, "error": "Invalid JSON body"}, status=400)
             return
 
@@ -331,12 +527,63 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "profile": profile})
             return
 
+        if path == "/api/device-ai/rescan":
+            profile = get_shared_device_ai(force_rescan=True)
+            rebuild_static_dashboard()
+            self._send_json({"ok": True, "device_ai": profile})
+            return
+
+        if path == "/api/device-ai/preferences":
+            profile = save_shared_device_ai_preferences(payload if isinstance(payload, dict) else {})
+            rebuild_static_dashboard()
+            self._send_json({"ok": True, "device_ai": profile, "ai_search": get_ai_search_status()})
+            return
+
+        if path == "/api/ai-search":
+            scope = str(payload.get("scope", "conversations")).strip()
+            query = str(payload.get("query", "")).strip()
+            force_ai = bool(payload.get("force_ai", False))
+            with connect_projects_db(PROJECTS_DB_PATH) as conn:
+                proj_rows = conn.execute(
+                    "SELECT slug, name FROM projects ORDER BY name ASC"
+                ).fetchall()
+            projects_ctx = [{"slug": r["slug"], "name": r["name"]} for r in proj_rows]
+            topics_ctx: list[str] = []
+            if scope == "conversations" and CONVERSATIONS_DB_PATH.exists():
+                try:
+                    convs = query_conversations(CONVERSATIONS_DB_PATH, limit=1, offset=0)
+                    topics_ctx = [
+                        str(t.get("name") if isinstance(t, dict) else t)
+                        for t in (convs.get("topics") or [])
+                        if t
+                    ]
+                except Exception:
+                    topics_ctx = []
+            result = translate_natural_search(
+                scope,
+                query,
+                context={"projects": projects_ctx, "topics": topics_ctx},
+                force_ai=force_ai,
+            )
+            self._send_json(result)
+            return
+
         if path == "/api/storage/quarantine":
             paths = payload.get("paths")
             if not isinstance(paths, list) or not paths:
                 self._send_json({"ok": False, "error": "Provide a non-empty 'paths' list."}, status=400)
                 return
-            result = quarantine_files([str(p) for p in paths])
+            verified_paths: list[str] = []
+            for raw_item in paths:
+                allowed, target, reason = _authorize_storage_path(str(raw_item))
+                if not allowed or not target:
+                    self._send_json(
+                        {"ok": False, "error": f"Quarantine rejected for '{raw_item}': {reason}"},
+                        status=403,
+                    )
+                    return
+                verified_paths.append(str(target))
+            result = quarantine_files(verified_paths)
             self._send_json(result)
             return
 

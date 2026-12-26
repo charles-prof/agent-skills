@@ -173,6 +173,13 @@ def cmd_mentor_brief(args: argparse.Namespace) -> int:
         if not p:
             print(f"Project '{args.slug}' not found or not approved by user.", file=sys.stderr)
             return 1
+        if str(p["share_tier"] or "private") != "mentor-safe":
+            print(
+                f"Blocked: project '{args.slug}' has share_tier='{p['share_tier']}' "
+                "(must be 'mentor-safe' before exporting a mentor brief).",
+                file=sys.stderr,
+            )
+            return 1
         milestones = conn.execute(
             """
             SELECT title, due_date, matched_benefit, status

@@ -19,6 +19,12 @@ from common import (
     get_local_memory_dir,
     get_project_root,
 )
+from device_ai import (
+    format_device_report_text,
+    get_device_ai_profile_path,
+    load_or_detect_device_ai,
+    run_device_ai_wizard,
+)
 
 LOCAL_SCHEMA = """
 CREATE TABLE IF NOT EXISTS episodes (
@@ -186,7 +192,14 @@ AGENT_TARGETS = {
     "opencode": Path.home() / ".config" / "opencode" / "agents" / "trustable-intelligent-partner",
 }
 
-DEFAULT_TOOLS = ["read_file", "write_file", "edit_file", "run_command", "search_web", "invoke_subagent"]
+DEFAULT_TOOLS = ["read_file", "run_command", "search_web", "invoke_subagent"]
+SELECTABLE_TOOLS = ["read_file", "run_command", "search_web", "invoke_subagent", "write_file", "edit_file"]
+TRUSTED_CORE_SKILLS = [
+    "trustable-intelligent-partner",
+    "agent-memory-systems",
+    "verification-before-completion",
+    "brainstorming",
+]
 
 
 def detect_agent_hosts() -> list[str]:
@@ -248,9 +261,15 @@ def interactive_tool_selector(options: list[str], preselected: set[str] | None =
     return picked or list(options)
 
 
-def _write_agent_policy(tools: list[str]) -> None:
-    """Persist selected tools to governed_brain.py's agent_policies table."""
+def _write_agent_policy(tools: list[str], scm_mode: str = "strict") -> None:
+    """Persist least-privilege TIP tool/scope grants to governed_brain.py."""
     from governed_brain import _log_audit, init_governance
+
+    allowed_scopes = ["read:*", "write:memory", "delegate:docs"]
+    if scm_mode == "git_safe_prompt":
+        allowed_scopes.append("write:git_safe")
+    if any(t in ("write_file", "edit_file") for t in tools):
+        allowed_scopes.append("write:explicit_tools")
 
     db_path = init_governance()
     with connect_sqlite(db_path) as conn:
@@ -267,9 +286,9 @@ def _write_agent_policy(tools: list[str]) -> None:
             """,
             (
                 "trustable-intelligent-partner",
-                json.dumps(["*"]),
+                json.dumps(allowed_scopes),
                 json.dumps(["private", "mentor-safe"]),
-                json.dumps(["*"]),
+                json.dumps(TRUSTED_CORE_SKILLS),
                 datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
             ),
         )
@@ -277,9 +296,9 @@ def _write_agent_policy(tools: list[str]) -> None:
             conn,
             agent_id="trustable-intelligent-partner",
             action="policy_set",
-            scope="*",
+            scope=",".join(allowed_scopes),
             decision="allow",
-            reason=f"init_partner installed agent with tools={tools}",
+            reason=f"init_partner installed least-privilege agent (scm={scm_mode}, tools={tools})",
         )
 
 
@@ -287,6 +306,7 @@ def install_custom_agent(
     tools_csv: str,
     agent_target: str = "antigravity",
     agent_dir_override: str | None = None,
+    scm_mode: str = "strict",
 ) -> list[Path]:
     """Install the Trustable Intelligent Partner custom agent.md with selected tools."""
     tools = [t.strip() for t in tools_csv.split(",") if t.strip()] or list(DEFAULT_TOOLS)
@@ -320,7 +340,7 @@ def install_custom_agent(
         out = base / "agent.md"
         out.write_text(content, encoding="utf-8")
         written.append(out)
-    _write_agent_policy(tools)
+    _write_agent_policy(tools, scm_mode=scm_mode)
     return written
 
 
@@ -381,8 +401,11 @@ def main() -> int:
             "2": ("parallel", "*/25 * * * *", "every ~25 min"),
             "3": ("manual", None, "manual ('can i /compact')"),
         }.get(interval_choice, ("parallel", "*/25 * * * *", "every ~25 min"))
+        device_ai_profile = run_device_ai_wizard(interactive=True, offer_install=True)
         args.install_agent = True
         args.interactive_tools = True
+    else:
+        device_ai_profile = load_or_detect_device_ai(force_rescan=False)
 
     project_root = get_project_root(args.project_dir)
     local_db = init_local_db(args.project_dir)
@@ -418,12 +441,14 @@ def main() -> int:
     print(f"Backend profile saved: {profile} (backend={args.backend}, eli5_confirmed={args.eli5_confirmed})")
     print(f"SCM delegation mode: {args.scm_mode} (grave warning always active for delete/deploy/security)")
     print(f"Detected agent hosts: {', '.join(detect_agent_hosts()) or 'none'}")
+    print(format_device_report_text(device_ai_profile))
+    print(f"Shared Device AI profile: {get_device_ai_profile_path()} (mode={device_ai_profile['preferences']['ai_mode']})")
     if args.install_agent:
         tools_csv = args.tools
         if args.interactive_tools:
-            picked = interactive_tool_selector(DEFAULT_TOOLS, {t.strip() for t in tools_csv.split(",") if t.strip()})
+            picked = interactive_tool_selector(SELECTABLE_TOOLS, {t.strip() for t in tools_csv.split(",") if t.strip()})
             tools_csv = ",".join(picked)
-        installed = install_custom_agent(tools_csv, args.agent_target, args.agent_dir)
+        installed = install_custom_agent(tools_csv, args.agent_target, args.agent_dir, scm_mode=args.scm_mode)
         for p in installed:
             print(f"Custom agent installed: {p} (tools={tools_csv})")
         print("\nWhat to do next:")

@@ -69,8 +69,81 @@
     <div id="profile-strategy-banner" class="hidden mt-2 rounded-xl border border-amber-300/70 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"></div>
   </section>
 
+  <!-- Shared Device AI Capabilities & Preferences (TIP + TMP) -->
+  <section id="device-ai-panel" class="rounded-2xl border border-stone-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="text-sm font-semibold text-stone-900 dark:text-slate-100">Device AI Capabilities &amp; Search Settings</h2>
+          <span id="dai-cooking-badge" class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">{{ device_ai.assessment.cooking_badge if device_ai else 'Spice Rack (FTS5)' }}</span>
+          <span id="dai-byok-badge" class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-sky-500/10 text-sky-700 dark:text-sky-300">BYOK: Checking...</span>
+          <span id="dai-usage-badge" class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-stone-100 dark:bg-slate-800 text-stone-600 dark:text-slate-300">0 / 15000 tok today</span>
+        </div>
+        <p id="dai-hw-line" class="text-xs text-stone-500 dark:text-slate-400 mt-1"></p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btn-rescan-ai" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium border border-stone-300 dark:border-slate-700 hover:bg-stone-100 dark:hover:bg-slate-800 cursor-pointer">Re-scan Device</button>
+      </div>
+    </div>
+    <div id="dai-warnings" class="mt-2 space-y-1"></div>
+    <details class="mt-3 rounded-xl border border-stone-200 dark:border-slate-800 bg-stone-50 dark:bg-slate-950/60 px-3 py-2 text-xs">
+      <summary class="cursor-pointer font-medium text-stone-700 dark:text-slate-200">ELI5: Spice Rack vs. Camp Stove (Plain-English Guide)</summary>
+      <div id="dai-eli5-body" class="mt-2 space-y-1.5 text-stone-600 dark:text-slate-300 leading-relaxed">
+        <p><strong>Spice Rack (SQLite FTS5 + local vectors):</strong> Built-in search finds exact notes, projects, and chats in &lt;10ms using 0 extra RAM, completely offline.</p>
+        <p><strong>2-Burner Camp Stove (Tiny CPU Local AI):</strong> Tiny 0.5B-1B models fit snugly (~1 GB RAM, a few seconds/query), whereas 7B+ local models need a CUDA/ROCm GPU or high-RAM Mac (<strong>Restaurant Kitchen</strong>).</p>
+        <p><strong>Cloud BYOK (Token-Budgeted):</strong> Smart query translation on demand with silent automatic fallback back to your Spice Rack if offline or over budget.</p>
+      </div>
+    </details>
+    <div class="mt-3 flex flex-wrap items-end gap-3 text-xs">
+      <label class="space-y-1">
+        <span class="block text-[11px] font-medium text-stone-500 dark:text-slate-400">Progressive AI Mode</span>
+        <select id="dai-mode-select" class="px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-slate-700 bg-stone-50 dark:bg-slate-950">
+          <option value="hybrid_fts_plus_byok">Spice Rack (FTS5) + Cloud BYOK (2A)</option>
+          <option value="hybrid_fts_plus_tiny_and_byok">Spice Rack + Tiny Local + Cloud BYOK (2A + 2B)</option>
+          <option value="hybrid_fts_plus_tiny_local">Spice Rack + Tiny Local Only, Offline (2B)</option>
+          <option value="zero_model_local">Strict Zero-Model Local Only (&lt;10ms)</option>
+        </select>
+      </label>
+      <label class="space-y-1">
+        <span class="block text-[11px] font-medium text-stone-500 dark:text-slate-400">AI Search Provider</span>
+        <select id="dai-search-provider" class="px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-slate-700 bg-stone-50 dark:bg-slate-950">
+          <option value="auto">Auto (FTS5 + Local/BYOK)</option>
+          <option value="cloud">Cloud BYOK (Groq)</option>
+          <option value="local">Local Only</option>
+        </select>
+      </label>
+      <label class="space-y-1">
+        <span class="block text-[11px] font-medium text-stone-500 dark:text-slate-400">Per-Query Budget (tok)</span>
+        <input id="dai-query-budget-input" type="number" min="50" max="4000" step="50" class="w-28 px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-slate-700 bg-stone-50 dark:bg-slate-950" />
+      </label>
+      <label class="space-y-1">
+        <span class="block text-[11px] font-medium text-stone-500 dark:text-slate-400">Daily Token Cap</span>
+        <input id="dai-budget-input" type="number" min="0" step="1000" class="w-28 px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-slate-700 bg-stone-50 dark:bg-slate-950" />
+      </label>
+      <label class="space-y-1">
+        <span class="block text-[11px] font-medium text-stone-500 dark:text-slate-400">Max Latency (ms)</span>
+        <input id="dai-latency-input" type="number" min="300" max="15000" step="100" class="w-24 px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-slate-700 bg-stone-50 dark:bg-slate-950" />
+      </label>
+      <label class="inline-flex items-center gap-1.5 pb-1.5 text-stone-700 dark:text-slate-200 cursor-pointer">
+        <input id="dai-search-enabled" type="checkbox" class="rounded border-stone-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500" checked />
+        <span>Enable AI Search</span>
+      </label>
+      <button id="btn-save-ai-prefs" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-700 text-white hover:bg-emerald-800 cursor-pointer">Save AI Settings</button>
+    </div>
+  </section>
+
   <!-- Sub-view Tabs & Filters -->
   <section class="rounded-2xl border border-stone-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm">
+    <div class="flex flex-wrap items-center gap-2 pb-3 mb-3 border-b border-stone-200 dark:border-slate-800">
+      <input id="storage-search" type="search" placeholder="Ask naturally or filter files (e.g. 'huge videos > 50 mb in downloads' or 'inactive dist')..."
+        class="flex-1 min-w-[230px] px-3 py-1.5 text-sm rounded-xl border border-stone-300 dark:border-slate-700 bg-stone-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+      <button id="storage-ai-btn" type="button" title="Translate natural language to Storage tabs & media filters"
+        class="px-3 py-1.5 text-xs font-semibold rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer shrink-0">
+        AI Filter
+      </button>
+    </div>
+    <div id="storage-why-chips" class="hidden pb-3 mb-3 border-b border-stone-200 dark:border-slate-800"></div>
+
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 dark:border-slate-800 pb-3 mb-4">
       <div class="flex items-center gap-1.5" role="tablist">
         <button type="button" data-tab="duplicates" class="sa-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-stone-900 text-white dark:bg-slate-100 dark:text-slate-950 cursor-pointer">Duplicates</button>
@@ -125,12 +198,15 @@
 
 {% block scripts %}
 <script>
-  const INITIAL_ANALYSIS = {{ analysis_json | safe }};
-  const INITIAL_ARTIFACTS = {{ artifact_items_json | default('[]') | safe }};
+  const INITIAL_ANALYSIS = {{ analysis | tojson }};
+  const INITIAL_ARTIFACTS = {{ artifact_items | default([]) | tojson }};
+  const INITIAL_DEVICE_AI = {{ device_ai | default({}) | tojson }};
   let state = {
     analysis: INITIAL_ANALYSIS,
     artifacts: INITIAL_ARTIFACTS,
+    deviceAi: INITIAL_DEVICE_AI,
     artifactFilter: 'all', // 'all' | 'inactive' | 'active'
+    searchKeywords: '',
     tab: 'duplicates',
     media: 'all',
     minBytes: 0,
@@ -220,11 +296,20 @@
     }
   }
 
+  function matchesStorageQuery(pathOrText) {
+    const q = (state.searchKeywords || '').trim().toLowerCase();
+    if (!q) return true;
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const hay = String(pathOrText || '').toLowerCase();
+    return tokens.every(t => hay.includes(t));
+  }
+
   function renderDuplicates() {
     const host = document.getElementById('view-duplicates');
     const groups = (state.analysis.duplicates || []).filter(g => {
       if (state.media !== 'all' && g.media_type !== state.media) return false;
       if (Number(g.size_bytes) < state.minBytes) return false;
+      if (state.searchKeywords && !(g.files || []).some(f => matchesStorageQuery(f.name + ' ' + f.path))) return false;
       return true;
     });
     state.focusedPaths = groups.flatMap(g => (g.files || []).map(f => f.path));
@@ -276,6 +361,7 @@
     const items = (state.analysis.huge_files || []).filter(f => {
       if (state.media !== 'all' && f.media_type !== state.media) return false;
       if (Number(f.size_bytes) < state.minBytes) return false;
+      if (!matchesStorageQuery(f.name + ' ' + f.path)) return false;
       return true;
     });
     if (!items.length) {
@@ -338,7 +424,8 @@
       inactive: items.filter(i => i.registry_status === 'inactive').length,
       active: items.filter(i => i.registry_status === 'active').length,
     };
-    const filtered = filter === 'all' ? items : items.filter(i => i.registry_status === filter);
+    const filtered = (filter === 'all' ? items : items.filter(i => i.registry_status === filter))
+      .filter(i => matchesStorageQuery(i.project_name + ' ' + i.category + ' ' + i.path));
     const chip = (key, label) => {
       const active = filter === key;
       const cls = active
@@ -358,15 +445,15 @@
         <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border ${isTrash ? 'border-rose-400 dark:border-rose-700' : 'border-stone-200 dark:border-slate-800'} bg-stone-50/70 dark:bg-slate-950/50 px-3.5 py-2.5 text-xs">
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-2">
-              <span class="font-semibold text-stone-900 dark:text-slate-100">${escapeHtml(item.project_name)}</span>
+              <span class="font-semibold text-stone-900 dark:text-slate-100">${TmpUI.esc(item.project_name)}</span>
               ${badge}
-              <span class="px-1.5 py-0.5 rounded bg-stone-200/70 dark:bg-slate-800 text-[10px] font-mono text-stone-600 dark:text-slate-300">${escapeHtml(item.category)}</span>
+              <span class="px-1.5 py-0.5 rounded bg-stone-200/70 dark:bg-slate-800 text-[10px] font-mono text-stone-600 dark:text-slate-300">${TmpUI.esc(item.category)}</span>
             </div>
-            <p class="font-mono text-[11px] text-stone-500 dark:text-slate-400 truncate mt-0.5" title="${escapeHtml(item.path)}">${escapeHtml(item.path)}</p>
+            <p class="font-mono text-[11px] text-stone-500 dark:text-slate-400 truncate mt-0.5" title="${TmpUI.esc(item.path)}">${TmpUI.esc(item.path)}</p>
           </div>
           <div class="flex items-center gap-2 shrink-0">
-            <span class="font-semibold text-stone-700 dark:text-slate-200">${escapeHtml(item.size_human)}</span>
-            <button type="button" data-action="${isTrash ? 'keep' : 'trash'}" data-path="${escapeHtml(item.path)}" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${btnCls}">${isTrash ? 'Trash Selected' : 'Trash'}</button>
+            <span class="font-semibold text-stone-700 dark:text-slate-200">${TmpUI.esc(item.size_human)}</span>
+            <button type="button" data-decide="${isTrash ? 'keep' : 'trash'}" data-path="${TmpUI.esc(item.path)}" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${btnCls}">${isTrash ? 'Trash Selected' : 'Trash'}</button>
           </div>
         </div>
       `;
@@ -417,32 +504,40 @@
     document.getElementById('loupe-modal').classList.remove('hidden');
   }
 
+  function setActiveTab(tabName) {
+    state.tab = tabName || 'duplicates';
+    document.querySelectorAll('.sa-tab').forEach(b => {
+      const active = b.dataset.tab === state.tab;
+      b.className = active
+        ? 'sa-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-stone-900 text-white dark:bg-slate-100 dark:text-slate-950 cursor-pointer'
+        : 'sa-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold text-stone-600 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800 cursor-pointer';
+    });
+    ['duplicates', 'huge', 'tree', 'artifacts'].forEach(t => {
+      document.getElementById(`view-${t}`).classList.toggle('hidden', t !== state.tab);
+    });
+  }
+
+  function setMediaFilter(media) {
+    state.media = media || 'all';
+    document.querySelectorAll('.media-chip').forEach(b => {
+      const active = b.dataset.media === state.media;
+      b.className = active
+        ? 'media-chip px-2.5 py-1 rounded-full text-[11px] font-medium bg-emerald-700/15 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300 cursor-pointer'
+        : 'media-chip px-2.5 py-1 rounded-full text-[11px] font-medium text-stone-600 dark:text-slate-400 hover:bg-stone-100 dark:hover:bg-slate-800 cursor-pointer';
+    });
+  }
+
   // Event delegation
   document.addEventListener('click', async (e) => {
     const tabBtn = e.target.closest('.sa-tab');
     if (tabBtn) {
-      state.tab = tabBtn.dataset.tab;
-      document.querySelectorAll('.sa-tab').forEach(b => {
-        const active = b.dataset.tab === state.tab;
-        b.className = active
-          ? 'sa-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-stone-900 text-white dark:bg-slate-100 dark:text-slate-950 cursor-pointer'
-          : 'sa-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold text-stone-600 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800 cursor-pointer';
-      });
-      ['duplicates', 'huge', 'tree'].forEach(t => {
-        document.getElementById(`view-${t}`).classList.toggle('hidden', t !== state.tab);
-      });
+      setActiveTab(tabBtn.dataset.tab);
       return;
     }
 
     const mediaBtn = e.target.closest('.media-chip');
     if (mediaBtn) {
-      state.media = mediaBtn.dataset.media;
-      document.querySelectorAll('.media-chip').forEach(b => {
-        const active = b.dataset.media === state.media;
-        b.className = active
-          ? 'media-chip px-2.5 py-1 rounded-full text-[11px] font-medium bg-emerald-700/15 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300 cursor-pointer'
-          : 'media-chip px-2.5 py-1 rounded-full text-[11px] font-medium text-stone-600 dark:text-slate-400 hover:bg-stone-100 dark:hover:bg-slate-800 cursor-pointer';
-      });
+      setMediaFilter(mediaBtn.dataset.media);
       renderDuplicates();
       renderHuge();
       return;
@@ -567,7 +662,165 @@
     }
   });
 
+  function renderDeviceAi() {
+    const dai = state.deviceAi || {};
+    const cpu = dai.cpu || {};
+    const mem = dai.memory || {};
+    const assess = dai.assessment || {};
+    const prefs = dai.preferences || {};
+    const aiSearch = prefs.ai_search || {};
+    const byok = dai.cloud_byok_summary || {};
+    const usage = dai.daily_usage || {};
+    const badgeEl = document.getElementById('dai-cooking-badge');
+    const byokEl = document.getElementById('dai-byok-badge');
+    const usageEl = document.getElementById('dai-usage-badge');
+    const hwEl = document.getElementById('dai-hw-line');
+    const warnEl = document.getElementById('dai-warnings');
+    const modeSel = document.getElementById('dai-mode-select');
+    const provSel = document.getElementById('dai-search-provider');
+    const qBudgetInp = document.getElementById('dai-query-budget-input');
+    const budgetInp = document.getElementById('dai-budget-input');
+    const latInp = document.getElementById('dai-latency-input');
+    const enabledChk = document.getElementById('dai-search-enabled');
+    if (badgeEl) badgeEl.textContent = assess.cooking_badge || 'Spice Rack (FTS5)';
+    if (byokEl) {
+      const provs = byok.configured_providers || [];
+      if (provs.length) {
+        const p0 = provs[0];
+        const hint = (byok.hints || {})[p0] || 'ready';
+        byokEl.textContent = `BYOK: ${p0.toUpperCase()} (${hint})`;
+      } else {
+        byokEl.textContent = 'BYOK: None saved (local-only)';
+      }
+    }
+    if (usageEl) {
+      const used = Number(usage.tokens_used || 0);
+      const cap = Number(prefs.daily_token_budget || 15000);
+      usageEl.textContent = `${used} / ${cap} tok today`;
+    }
+    if (hwEl) {
+      const simd = cpu.avx2 ? 'AVX2' : (cpu.neon ? 'NEON/Apple' : (cpu.avx ? 'AVX v1 only' : 'Basic SIMD'));
+      hwEl.textContent = `${cpu.model || 'CPU'} (${cpu.cores || '?'} threads · ${simd}) · ${mem.total_ram_gb || '?'} GiB RAM (~${mem.available_ram_gb || '?'} GiB free) · ${mem.home_disk_free_gb || '?'} GiB disk free`;
+    }
+    if (warnEl) {
+      const warns = assess.warnings || [];
+      warnEl.innerHTML = warns.map(w => `<div class="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-lg px-2.5 py-1">${TmpUI.esc(w)}</div>`).join('');
+    }
+    if (modeSel && prefs.ai_mode) modeSel.value = prefs.ai_mode;
+    if (provSel && aiSearch.provider) provSel.value = aiSearch.provider;
+    if (qBudgetInp) qBudgetInp.value = String(aiSearch.token_budget ?? 450);
+    if (budgetInp && prefs.daily_token_budget !== undefined) budgetInp.value = String(prefs.daily_token_budget);
+    if (latInp) latInp.value = String(aiSearch.max_latency_ms ?? prefs.max_latency_ms ?? 2500);
+    if (enabledChk) enabledChk.checked = aiSearch.enabled !== false;
+  }
+
+  document.getElementById('btn-rescan-ai').addEventListener('click', async () => {
+    showStatus('Inspecting device CPU, RAM, GPU, and runtimes...');
+    const res = await fetch('/api/device-ai/rescan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const data = await res.json();
+    if (data.ok && data.device_ai) {
+      state.deviceAi = data.device_ai;
+      renderDeviceAi();
+      showStatus(`Device AI scanned: ${data.device_ai.assessment?.tier_label || 'OK'}`);
+    } else {
+      showStatus(data.error || 'Re-scan requires Write Mode (serve_dashboard.py).');
+    }
+  });
+
+  document.getElementById('btn-save-ai-prefs').addEventListener('click', async () => {
+    const aiMode = document.getElementById('dai-mode-select').value;
+    const budget = Number(document.getElementById('dai-budget-input').value || 0);
+    const provider = document.getElementById('dai-search-provider').value;
+    const tokenBudget = Number(document.getElementById('dai-query-budget-input').value || 450);
+    const maxLatency = Number(document.getElementById('dai-latency-input').value || 2500);
+    const searchEnabled = document.getElementById('dai-search-enabled').checked;
+    const res = await fetch('/api/device-ai/preferences', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ai_mode: aiMode,
+        allow_tiny_local: aiMode.includes('tiny'),
+        allow_cloud_byok: aiMode.includes('byok'),
+        daily_token_budget: budget,
+        max_latency_ms: maxLatency,
+        ai_search: {
+          enabled: searchEnabled,
+          provider: provider,
+          token_budget: tokenBudget,
+          max_latency_ms: maxLatency,
+        },
+      }),
+    });
+    const data = await res.json();
+    if (data.ok && data.device_ai) {
+      state.deviceAi = data.device_ai;
+      if (data.ai_search?.daily_usage) state.deviceAi.daily_usage = data.ai_search.daily_usage;
+      renderDeviceAi();
+      showStatus(`Saved AI settings (${aiMode}, Search: ${provider}, budget ${tokenBudget}/${budget} tok).`);
+    } else {
+      showStatus(data.error || 'Saving preferences requires Write Mode.');
+    }
+  });
+
+  const storageSearchEl = document.getElementById('storage-search');
+  if (storageSearchEl) {
+    storageSearchEl.addEventListener('input', () => {
+      state.searchKeywords = storageSearchEl.value.trim();
+      renderDuplicates();
+      renderHuge();
+      renderArtifacts();
+    });
+  }
+  if (window.TmpUI && TmpUI.initProgressiveSearch) {
+    TmpUI.initProgressiveSearch({
+      scope: 'storage',
+      inputEl: storageSearchEl,
+      triggerBtn: document.getElementById('storage-ai-btn'),
+      chipsEl: document.getElementById('storage-why-chips'),
+      localFallback: (q) => {
+        const ql = q.toLowerCase();
+        const tab = ql.includes('huge') || ql.includes('large') ? 'huge' : (ql.includes('dist') || ql.includes('artifact') ? 'artifacts' : 'duplicates');
+        const media = ql.includes('video') ? 'video' : (ql.includes('image') || ql.includes('photo') ? 'image' : 'all');
+        return { filters: { tab, media_type: media, min_bytes: 0, artifact_filter: 'all', keywords: q }, why_matched: [{ key: 'tab', label: 'Tab', value: tab, raw: tab }] };
+      },
+      onApply: (f, meta) => {
+        if (f.tab) setActiveTab(f.tab);
+        if (f.media_type) setMediaFilter(f.media_type);
+        if (f.min_bytes !== undefined) {
+          state.minBytes = Number(f.min_bytes || 0);
+          const szEl = document.getElementById('size-threshold');
+          if (szEl) szEl.value = String(state.minBytes);
+        }
+        if (f.artifact_filter) state.artifactFilter = f.artifact_filter;
+        state.searchKeywords = f.keywords || '';
+        renderAll();
+        if (meta && state.deviceAi && meta.daily_tokens_used !== undefined) {
+          state.deviceAi.daily_usage = { ...(state.deviceAi.daily_usage || {}), tokens_used: meta.daily_tokens_used };
+          renderDeviceAi();
+        }
+      },
+      onRemoveChip: (chip) => {
+        if (chip.key === 'tab') setActiveTab('duplicates');
+        else if (chip.key === 'media_type') setMediaFilter('all');
+        else if (chip.key === 'min_bytes') { state.minBytes = 0; document.getElementById('size-threshold').value = '0'; }
+        else if (chip.key === 'artifact_filter') state.artifactFilter = 'all';
+        else if (chip.key === 'keywords') { state.searchKeywords = ''; if (storageSearchEl) storageSearchEl.value = ''; }
+        renderAll();
+      },
+      onReset: () => {
+        setActiveTab('duplicates');
+        setMediaFilter('all');
+        state.minBytes = 0;
+        document.getElementById('size-threshold').value = '0';
+        state.artifactFilter = 'all';
+        state.searchKeywords = '';
+        renderAll();
+      },
+    });
+  }
+
   seedDecisions(state.analysis);
+  renderDeviceAi();
   renderAll();
 </script>
 {% endblock %}

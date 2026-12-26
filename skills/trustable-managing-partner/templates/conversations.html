@@ -7,8 +7,14 @@
 {% block content %}
 <section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm mb-5 space-y-3">
   <div class="flex flex-wrap items-center gap-2.5">
-    <input id="conv-search" type="search" placeholder="Search titles, topics (e.g. team-lab, deploy), or AI answers..."
-      class="flex-1 min-w-[240px] px-3.5 py-2 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+    <div class="flex flex-1 min-w-[240px] items-center gap-1.5">
+      <input id="conv-search" type="search" placeholder="Ask naturally or search FTS5 (e.g. 'rotary deploy before Dec 24' or 'team-lab')..."
+        class="flex-1 px-3.5 py-2 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+      <button id="conv-ai-btn" type="button" title="Translate natural language to structured filters (Press Enter or click)"
+        class="px-3 py-2 text-xs font-semibold rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer shrink-0">
+        AI Filter
+      </button>
+    </div>
     <select id="project-filter" aria-label="Filter by project"
       class="px-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950">
       <option value="">All Projects</option>
@@ -24,6 +30,7 @@
       <button type="button" data-group="month" class="grp-btn px-2.5 py-1 rounded-lg text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800/60 cursor-pointer">By Month</button>
     </div>
   </div>
+  <div id="conv-why-chips" class="hidden"></div>
   <div id="topic-strip" class="flex flex-wrap items-center gap-1.5 text-[11px]"></div>
 </section>
 
@@ -52,7 +59,7 @@
 {% endblock %}
 
 {% block scripts %}
-<script id="initial-conversations-data" type="application/json">{{ initial_payload_json|safe }}</script>
+<script id="initial-conversations-data" type="application/json">{{ initial_payload | tojson }}</script>
 <script>
   (function () {
     const initialRaw = document.getElementById('initial-conversations-data');
@@ -219,7 +226,7 @@
         }
       }
 
-      countLabel.textContent = 'Showing ' + visible.length + ' of ' + (window.__TMP_WRITE_MODE__ ? state.total : visible.length) + ' threads';
+      countLabel.textContent = 'Showing ' + visible.length + ' of ' + (window.__TMP_WRITE_MODE__ ? state.total : visible.length) + ' conversations';
       if (window.__TMP_WRITE_MODE__ && state.hasMore) {
         listFooter.classList.remove('hidden');
       } else {
@@ -247,17 +254,22 @@
           const tagChips = (c.tags || []).slice(0, 3).map(function (t) {
             return '<span class="px-1.5 py-0.5 rounded border text-[10px] ' + TmpUI.topicStyle(t).pill + '">' + TmpUI.esc(t) + '</span>';
           }).join('');
+          const subBadge = (c.child_count || 0) > 0
+            ? '<span class="px-1.5 py-0.5 rounded-md bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/20 text-[10px] font-medium">' + c.child_count + ' sub-agent' + (c.child_count === 1 ? '' : 's') + '</span>'
+            : '';
+          const previewHtml = c.preview
+            ? '<p class="mt-1 text-xs text-slate-500 dark:text-slate-400 line-clamp-1">' + TmpUI.esc(c.preview) + '</p>'
+            : '';
           return (
             '<button type="button" data-conv-id="' + TmpUI.esc(c.id) + '" class="conv-card w-full text-left p-3 rounded-xl border transition cursor-pointer ' + borderCls + '">' +
-              '<div class="flex items-start justify-between gap-2">' +
-                '<div class="font-medium text-sm leading-snug line-clamp-2">' + TmpUI.esc(c.title) + '</div>' +
-                '<span class="shrink-0 text-[10px] font-mono text-slate-400">' + TmpUI.esc(c.short_id || '') + '</span>' +
-              '</div>' +
+              '<div class="font-medium text-sm leading-snug line-clamp-2 text-slate-900 dark:text-slate-100">' + TmpUI.esc(c.title) + '</div>' +
+              previewHtml +
               (tagChips ? '<div class="mt-1.5 flex flex-wrap gap-1">' + tagChips + '</div>' : '') +
-              '<div class="mt-2 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">' +
+              '<div class="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">' +
                 '<span>' + TmpUI.esc(c.display_time) + '</span>' +
                 '<span>&middot;</span>' +
                 '<span>' + (c.turn_count || 0) + 't</span>' +
+                subBadge +
                 '<span class="ml-auto px-1.5 py-0.5 rounded-full text-[10px] font-medium ' +
                   (c.status === 'archived'
                     ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
@@ -432,6 +444,36 @@
         );
       }).join('');
 
+      const subagents = c.subagents || [];
+      const subagentsHtml = subagents.length
+        ? '<details class="rounded-2xl border border-sky-500/25 bg-sky-500/5 p-3.5">' +
+            '<summary class="cursor-pointer text-xs font-semibold text-sky-800 dark:text-sky-200 flex items-center justify-between">' +
+              '<span>Sub-agent runs (' + subagents.length + ') &mdash; collapsed trace</span>' +
+              '<span class="text-[11px] font-normal text-sky-700/80 dark:text-sky-300/80">Click to inspect delegated work</span>' +
+            '</summary>' +
+            '<div class="mt-3 space-y-2.5">' +
+              subagents.map(function (sa) {
+                const saTools = (sa.tools || []).join(', ') || 'none';
+                const saTurnsHtml = (sa.turns || []).map(function (st, idx) {
+                  return '<div class="mt-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/80 p-2.5 text-xs">' +
+                    '<div class="text-[10px] text-slate-400 mb-1">Step #' + (idx + 1) + '</div>' +
+                    '<div class="prose-answer text-slate-800 dark:text-slate-200">' + TmpUI.renderRichText(st.ai_answer || '') + '</div>' +
+                  '</div>';
+                }).join('');
+                return '<details class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 p-3">' +
+                  '<summary class="cursor-pointer flex flex-wrap items-center gap-2 text-xs">' +
+                    '<span class="px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-700 dark:text-sky-300 font-semibold">' + TmpUI.esc(sa.agent_name || 'subagent') + '</span>' +
+                    '<span class="font-medium text-slate-800 dark:text-slate-100">' + TmpUI.esc(sa.title || sa.short_id) + '</span>' +
+                    '<span class="ml-auto text-[11px] text-slate-500">' + TmpUI.esc(sa.display_time || '') + ' &middot; ' + (sa.turn_count || 0) + 't · Tools: ' + TmpUI.esc(saTools) + '</span>' +
+                  '</summary>' +
+                  (sa.preview ? '<p class="mt-2 text-xs text-slate-500 dark:text-slate-400">' + TmpUI.esc(sa.preview) + '</p>' : '') +
+                  saTurnsHtml +
+                '</details>';
+              }).join('') +
+            '</div>' +
+          '</details>'
+        : '';
+
       const relatedHtml = (c.related_threads || []).length
         ? '<footer class="mt-6 pt-4 border-t border-slate-200 dark:border-slate-800">' +
             '<h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2.5">Related Conversations (Quick Jump)</h3>' +
@@ -452,7 +494,7 @@
         '<div class="space-y-4">' +
           '<div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">' +
             '<div class="space-y-1.5">' +
-              '<div class="flex flex-wrap items-center gap-2">' + projBanner + '<span class="font-mono text-xs text-slate-400">' + TmpUI.esc(c.short_id) + '</span><span class="text-xs text-slate-500">' + TmpUI.esc(c.display_time) + '</span></div>' +
+              '<div class="flex flex-wrap items-center gap-2">' + projBanner + '<span class="font-mono text-xs text-slate-400">' + TmpUI.esc(c.short_id) + '</span><span class="text-xs text-slate-500">' + TmpUI.esc(c.display_time) + '</span>' + (subagents.length ? '<span class="px-2 py-0.5 rounded-full text-[11px] bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/20">' + subagents.length + ' sub-agent' + (subagents.length === 1 ? '' : 's') + '</span>' : '') + '</div>' +
               '<h2 class="text-lg sm:text-xl font-bold leading-snug">' + TmpUI.esc(c.title) + '</h2>' +
             '</div>' +
             '<div class="flex items-center gap-2">' + actionBtn + '</div>' +
@@ -470,6 +512,7 @@
           pagerHtml +
           '<div class="space-y-4">' + (turnsHtml || '<p class="text-sm text-slate-500">No turns match the current context filter.</p>') + '</div>' +
           pagerHtml +
+          subagentsHtml +
           relatedHtml +
         '</div>';
 
@@ -572,6 +615,44 @@
         btn.className = 'grp-btn px-2.5 py-1 rounded-lg bg-slate-900 text-white dark:bg-slate-800 font-medium cursor-pointer';
         renderList();
       });
+    });
+
+    const convAiBtn = document.getElementById('conv-ai-btn');
+    const convWhyChips = document.getElementById('conv-why-chips');
+    TmpUI.initProgressiveSearch({
+      scope: 'conversations',
+      inputEl: searchInput,
+      triggerBtn: convAiBtn,
+      chipsEl: convWhyChips,
+      onApply: function (f) {
+        if (f.project !== undefined) {
+          state.selectedProject = f.project || '';
+          projectSelect.value = state.selectedProject;
+        }
+        if (f.topic !== undefined) state.selectedTopic = f.topic || '';
+        if (f.status !== undefined) {
+          state.statusFilter = f.status || '';
+          statusSelect.value = state.statusFilter;
+        }
+        state.query = (f.keywords || '').trim();
+        fetchConversations(false);
+      },
+      onRemoveChip: function (chip) {
+        if (chip.key === 'project') { state.selectedProject = ''; projectSelect.value = ''; }
+        else if (chip.key === 'topic') { state.selectedTopic = ''; }
+        else if (chip.key === 'status') { state.statusFilter = ''; statusSelect.value = ''; }
+        else if (chip.key === 'keywords') { state.query = ''; searchInput.value = ''; }
+        fetchConversations(false);
+      },
+      onReset: function () {
+        state.selectedProject = '';
+        state.selectedTopic = '';
+        state.statusFilter = '';
+        state.query = '';
+        projectSelect.value = '';
+        statusSelect.value = '';
+        fetchConversations(false);
+      },
     });
 
     populateProjects();

@@ -57,8 +57,14 @@
       </p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
-      <input id="project-search" type="search" placeholder="Search projects or rewards..."
-        class="px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500 min-w-[200px]">
+      <div class="flex items-center gap-1.5">
+        <input id="project-search" type="search" placeholder="Ask naturally or filter (e.g. 'overdue overlaps' or 'rotary')..."
+          class="px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500 min-w-[230px]">
+        <button id="project-ai-btn" type="button" title="Translate query into Kanban + risk filters"
+          class="px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer shrink-0">
+          AI Filter
+        </button>
+      </div>
       <button type="button" data-filter="all" class="filter-btn px-3 py-1.5 text-xs font-medium rounded-lg border border-emerald-500 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 cursor-pointer">All</button>
       <button type="button" data-filter="active" class="filter-btn px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer">Active</button>
       <button type="button" data-filter="on_hold" class="filter-btn px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer">On Hold</button>
@@ -66,6 +72,7 @@
     </div>
   </div>
 
+  <div id="project-why-chips" class="hidden mb-3"></div>
   <div class="flex items-start md:items-stretch md:grid md:grid-cols-2 xl:grid-cols-4 gap-3 overflow-x-auto md:overflow-x-visible snap-x snap-mandatory md:snap-none pb-2 md:pb-0 -mx-4 px-4 md:mx-0 md:px-0">
     {% for col in kanban_columns %}
     <div data-col-key="{{ col.key }}" class="kanban-col {{ 'hidden md:flex' if col.projects|length == 0 else 'flex' }} w-[82vw] max-w-[340px] md:w-auto md:max-w-none shrink-0 snap-center flex-col max-h-[75vh] md:max-h-[85vh] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 min-h-[150px] transition-colors">
@@ -77,6 +84,8 @@
         {% for p in col.projects %}
         <div data-slug="{{ p.slug }}"
            data-status="{{ p.kanban_group }}"
+           data-overdue="{{ '1' if p.kanban_col == 'at_risk' else '0' }}"
+           data-overlap="{{ '1' if p.collision_count > 0 else '0' }}"
            data-search="{{ (p.name ~ ' ' ~ p.slug ~ ' ' ~ p.purpose ~ ' ' ~ p.career_reward ~ ' ' ~ p.social_reward ~ ' ' ~ p.personal_motivation)|lower }}"
            class="p-card block rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 hover:border-emerald-500 hover:-translate-y-0.5 transition">
           <a href="projects/{{ p.slug }}.html" class="block">
@@ -181,27 +190,90 @@
 <script>
   (function () {
     const search = document.getElementById('project-search');
+    const aiBtn = document.getElementById('project-ai-btn');
+    const whyEl = document.getElementById('project-why-chips');
     const btns = document.querySelectorAll('.filter-btn');
     let current = 'all';
-    const apply = () => {
-      const q = (search ? search.value : '').trim().toLowerCase();
-      document.querySelectorAll('.p-card').forEach(el => {
-        const okStatus = current === 'all' || el.dataset.status === current;
-        const okText = !q || (el.dataset.search || '').includes(q);
-        el.style.display = okStatus && okText ? 'block' : 'none';
+    let riskFocus = 'all';
+    let textOverride = null;
+    const syncButtons = () => {
+      btns.forEach(x => {
+        const active = (x.dataset.filter || 'all') === current;
+        x.classList.toggle('border-emerald-500', active);
+        x.classList.toggle('bg-emerald-500/15', active);
+        x.classList.toggle('text-emerald-600', active);
+        x.classList.toggle('dark:text-emerald-400', active);
       });
     };
-    if (search) search.addEventListener('input', apply);
+    const apply = () => {
+      const q = (textOverride !== null ? textOverride : (search ? search.value : '')).trim().toLowerCase();
+      const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+      document.querySelectorAll('.p-card').forEach(el => {
+        const okStatus = current === 'all' || el.dataset.status === current;
+        const okRisk = riskFocus === 'all'
+          || (riskFocus === 'overdue' && el.dataset.overdue === '1')
+          || (riskFocus === 'overlap' && el.dataset.overlap === '1');
+        const hay = el.dataset.search || '';
+        const okText = !tokens.length || tokens.every(t => hay.includes(t));
+        el.style.display = okStatus && okRisk && okText ? 'block' : 'none';
+      });
+    };
+    if (search) {
+      search.addEventListener('input', () => {
+        textOverride = null;
+        apply();
+      });
+    }
     btns.forEach(b => b.addEventListener('click', () => {
-      btns.forEach(x => x.classList.remove('border-emerald-500', 'bg-emerald-500/15', 'text-emerald-600', 'dark:text-emerald-400'));
-      b.classList.add('border-emerald-500', 'bg-emerald-500/15', 'text-emerald-600', 'dark:text-emerald-400');
       current = b.dataset.filter || 'all';
+      syncButtons();
       apply();
     }));
+    if (window.TmpUI && TmpUI.initProgressiveSearch) {
+      TmpUI.initProgressiveSearch({
+        scope: 'projects',
+        inputEl: search,
+        triggerBtn: aiBtn,
+        chipsEl: whyEl,
+        localFallback: (q) => {
+          const ql = q.toLowerCase();
+          const st = ql.includes('on hold') || ql.includes('parked') ? 'on_hold' : (ql.includes('done') ? 'done' : (ql.includes('active') ? 'active' : 'all'));
+          const rf = ql.includes('overdue') || ql.includes('risk') ? 'overdue' : (ql.includes('overlap') ? 'overlap' : 'all');
+          return {
+            filters: { status: st, risk_focus: rf, keywords: (st !== 'all' || rf !== 'all') ? '' : q },
+            why_matched: [
+              ...(st !== 'all' ? [{ key: 'status', label: 'Board', value: st, raw: st }] : []),
+              ...(rf !== 'all' ? [{ key: 'risk_focus', label: 'Focus', value: rf, raw: rf }] : []),
+            ],
+          };
+        },
+        onApply: (f) => {
+          current = f.status || 'all';
+          riskFocus = f.risk_focus || 'all';
+          textOverride = f.keywords || '';
+          syncButtons();
+          apply();
+        },
+        onRemoveChip: (chip) => {
+          if (chip.key === 'status') current = 'all';
+          else if (chip.key === 'risk_focus') riskFocus = 'all';
+          else if (chip.key === 'keywords') textOverride = '';
+          syncButtons();
+          apply();
+        },
+        onReset: () => {
+          current = 'all';
+          riskFocus = 'all';
+          textOverride = null;
+          syncButtons();
+          apply();
+        },
+      });
+    }
   })();
 
   window.addEventListener('DOMContentLoaded', () => {
-    const tl = {{ timeline_payload_json | safe }};
+    const tl = {{ timeline_payload | tojson }};
     if (window.Chart && tl.labels.length) {
       new Chart(document.getElementById('timelineChart'), {
         type: 'bar',
@@ -214,7 +286,7 @@
       });
     }
 
-    const st = {{ storage_payload_json | safe }};
+    const st = {{ storage_payload | tojson }};
     if (window.Chart && st.labels.length) {
       new Chart(document.getElementById('storageChart'), {
         type: 'bar',
@@ -226,7 +298,7 @@
       });
     }
 
-    const gd = {{ graph_payload_json | safe }};
+    const gd = {{ graph_payload | tojson }};
     if (window.vis && document.getElementById('triplet-network')) {
       const net = new vis.Network(
         document.getElementById('triplet-network'),

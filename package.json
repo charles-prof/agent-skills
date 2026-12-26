@@ -5,7 +5,7 @@
   "scripts": {
     "sync": "python3 scripts/sync_skills.py",
     "verify": "python3 scripts/sync_skills.py --check",
-    "test": "npm run verify"
+    "test": "npm run verify && python3 -m unittest discover -s tests -v"
   },
   "keywords": [
     "agent-skills",

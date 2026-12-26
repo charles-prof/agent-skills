@@ -372,7 +372,7 @@
 <script>
   window.addEventListener('DOMContentLoaded', () => {
     const el = document.getElementById('overlap-timeline');
-    const rawItems = {{ overlap_timeline_json | safe }};
+    const rawItems = {{ overlap_timeline | tojson }};
     if (!window.vis || !el || !rawItems.length) return;
 
     const toIsoDate = (val) => {

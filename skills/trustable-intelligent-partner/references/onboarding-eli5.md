@@ -20,6 +20,12 @@ Explain in 3 plain sentences:
 ### Example C: The Team Lead / Club Coordinator
 - **ELI5:** Instead of repeating *"remember, keep staging private and never cap jury durations"* in every new chat session, you write that rule once with high importance (`intensity=5`). Every future session boots with that rule already in mind—saving your time, your team's trust, and your token budget.
 
+### Example D: The Spice Rack vs. Camp Stove (Device AI Capabilities)
+- **ELI5:** Think of AI on your computer like cooking:
+  - Your built-in local search (SQLite FTS5 + local word similarity) is a fast **Spice Rack** — it finds exact notes, deadlines, and past chats in under 10ms, uses 0 extra RAM, and works offline.
+  - Running a local LLM on CPU or tight RAM is like cooking on a **2-Burner Camp Stove** — huge 7B+ meals won't fit comfortably, tiny `0.5B–1B` models work snugly (`~1 GB` RAM, a few seconds/query), whereas a discrete CUDA/ROCm GPU or high-RAM Mac is a full **Restaurant Kitchen**.
+  - Cloud BYOK with a tight daily token budget is ordering just one smart sauce when you need it — with automatic, silent fallback back to your local Spice Rack whenever offline or over budget.
+
 ## 3. Individual Benefits at Checkpoints
 
 At major checkpoints (before `/compact`, after fixing a tricky bug, or after finishing a milestone), remind the user of **one concrete benefit** just earned:

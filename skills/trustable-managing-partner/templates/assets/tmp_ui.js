@@ -245,6 +245,139 @@
     }
   }
 
+  function renderSearchChips(container, chips, meta, onRemove, onClearAll) {
+    if (!container) return;
+    if ((!chips || !chips.length) && !meta) {
+      container.classList.add('hidden');
+      container.innerHTML = '';
+      return;
+    }
+    container.classList.remove('hidden');
+    const engineLabel = meta && meta.engine_used === 'cloud_groq'
+      ? 'Groq BYOK'
+      : (meta && meta.engine_used === 'local_ollama' ? 'Local Ollama' : 'Spice Rack FTS5');
+    const engineCls = meta && meta.engine_used && meta.engine_used !== 'spice_rack_fts5'
+      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+      : 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/30';
+    const tokPart = meta && meta.tokens_used ? ' · ' + meta.tokens_used + ' tok' : '';
+    const msPart = meta && meta.latency_ms ? ' · ' + meta.latency_ms + 'ms' : '';
+    const chipHtml = (chips || []).map(function (c, idx) {
+      const removable = c.key && c.key !== 'reason';
+      return (
+        '<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200">' +
+        '<span class="text-slate-400 dark:text-slate-500 font-medium">' + esc(c.label) + ':</span> ' +
+        '<span class="font-semibold">' + esc(c.value) + '</span>' +
+        (removable
+          ? '<button type="button" data-ai-chip-idx="' + idx + '" class="ml-0.5 text-slate-400 hover:text-rose-500 cursor-pointer" title="Remove filter">&times;</button>'
+          : '') +
+        '</span>'
+      );
+    }).join('');
+    const fb = meta && meta.fallback_reason
+      ? '<span class="text-[11px] text-amber-600 dark:text-amber-400" title="' + esc(meta.fallback_reason) + '">(' + esc(meta.fallback_reason) + ')</span>'
+      : '';
+    container.innerHTML =
+      '<div class="flex flex-wrap items-center gap-1.5 pt-1">' +
+      '<span class="text-[10px] uppercase tracking-wider font-semibold text-slate-400 dark:text-slate-500 mr-0.5">Why matched</span>' +
+      chipHtml +
+      '<span class="ml-auto inline-flex items-center gap-1.5">' +
+      fb +
+      '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border ' + engineCls + '">' + esc(engineLabel + tokPart + msPart) + '</span>' +
+      '<button type="button" data-ai-clear="1" class="text-[11px] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 underline cursor-pointer">Reset</button>' +
+      '</span></div>';
+    container.querySelectorAll('[data-ai-chip-idx]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const chip = chips[Number(btn.dataset.aiChipIdx)];
+        if (chip && typeof onRemove === 'function') onRemove(chip);
+      });
+    });
+    const clearBtn = container.querySelector('[data-ai-clear]');
+    if (clearBtn && typeof onClearAll === 'function') {
+      clearBtn.addEventListener('click', onClearAll);
+    }
+  }
+
+  function initProgressiveSearch(opts) {
+    const input = opts.inputEl;
+    const trigger = opts.triggerBtn;
+    const chipsEl = opts.chipsEl;
+    if (!input) return;
+    let lastChips = [];
+    let lastMeta = null;
+
+    async function runAiTranslate(forceAi) {
+      const q = (input.value || '').trim();
+      if (!q) {
+        lastChips = [];
+        lastMeta = null;
+        renderSearchChips(chipsEl, [], null);
+        if (typeof opts.onReset === 'function') opts.onReset();
+        return;
+      }
+      if (!global.__TMP_WRITE_MODE__) {
+        const localRes = typeof opts.localFallback === 'function'
+          ? opts.localFallback(q)
+          : { filters: { keywords: q }, why_matched: [{ key: 'keywords', label: 'Match', value: q, raw: q }] };
+        lastChips = localRes.why_matched || [];
+        lastMeta = { engine_used: 'spice_rack_fts5', latency_ms: 1, tokens_used: 0 };
+        renderSearchChips(chipsEl, lastChips, lastMeta, handleRemoveChip, handleClearAll);
+        if (typeof opts.onApply === 'function') opts.onApply(localRes.filters || {}, lastMeta);
+        return;
+      }
+      if (trigger) {
+        trigger.disabled = true;
+        trigger.dataset.origText = trigger.dataset.origText || trigger.textContent;
+        trigger.textContent = 'Thinking...';
+      }
+      const res = await apiFetch('/api/ai-search', {
+        method: 'POST',
+        body: { scope: opts.scope, query: q, force_ai: Boolean(forceAi) },
+      });
+      if (trigger) {
+        trigger.disabled = false;
+        trigger.textContent = trigger.dataset.origText || 'AI Filter';
+      }
+      if (!res.ok) {
+        toast(res.data.error || 'Search assist fell back to local filter', 'info');
+        return;
+      }
+      lastChips = res.data.why_matched || [];
+      lastMeta = res.data;
+      renderSearchChips(chipsEl, lastChips, lastMeta, handleRemoveChip, handleClearAll);
+      if (typeof opts.onApply === 'function') opts.onApply(res.data.filters || {}, res.data);
+    }
+
+    function handleRemoveChip(chip) {
+      lastChips = lastChips.filter(function (c) { return !(c.key === chip.key && c.raw === chip.raw); });
+      renderSearchChips(chipsEl, lastChips, lastChips.length ? lastMeta : null, handleRemoveChip, handleClearAll);
+      if (typeof opts.onRemoveChip === 'function') opts.onRemoveChip(chip);
+    }
+
+    function handleClearAll() {
+      input.value = '';
+      lastChips = [];
+      lastMeta = null;
+      renderSearchChips(chipsEl, [], null);
+      if (typeof opts.onReset === 'function') opts.onReset();
+    }
+
+    input.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        runAiTranslate(false);
+      }
+    });
+    if (trigger) {
+      trigger.addEventListener('click', function () {
+        runAiTranslate(true);
+      });
+    }
+    return {
+      run: runAiTranslate,
+      clear: handleClearAll,
+    };
+  }
+
   global.TmpUI = {
     esc: esc,
     cleanUserPrompt: cleanUserPrompt,
@@ -253,6 +386,7 @@
     topicStyle: topicStyle,
     renderRichText: renderRichText,
     initShell: initShell,
+    initProgressiveSearch: initProgressiveSearch,
   };
 
   if (document.readyState === 'loading') {
