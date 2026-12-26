@@ -47,6 +47,15 @@ CREATE TABLE IF NOT EXISTS project_milestones (
     share_tier TEXT NOT NULL DEFAULT 'mentor-safe' CHECK (share_tier IN ('private', 'mentor-safe')),
     status TEXT NOT NULL DEFAULT 'planned' CHECK (status IN ('planned', 'in_progress', 'done', 'blocked'))
 );
+
+CREATE TABLE IF NOT EXISTS legacy_source_map (
+    source_store TEXT NOT NULL,
+    entity_type TEXT NOT NULL CHECK (entity_type IN ('project', 'milestone')),
+    source_key TEXT NOT NULL,
+    target_key TEXT NOT NULL,
+    migrated_at TEXT NOT NULL,
+    PRIMARY KEY (source_store, entity_type, source_key)
+);
 """
 
 
@@ -86,6 +95,25 @@ def connect_projects_db(db_path: Path = PROJECTS_DB_PATH) -> sqlite3.Connection:
     return conn
 
 
+def _record_legacy_mapping(
+    conn: sqlite3.Connection,
+    source_store: str,
+    entity_type: str,
+    source_key: str,
+    target_key: str,
+    migrated_at: str,
+) -> None:
+    """Persist an idempotent legacy-to-target primary key mapping."""
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO legacy_source_map (
+            source_store, entity_type, source_key, target_key, migrated_at
+        ) VALUES (?, ?, ?, ?, ?)
+        """,
+        (source_store, entity_type, source_key, target_key, migrated_at),
+    )
+
+
 def migrate_from_legacy(
     legacy_path: Path = LEGACY_REGISTRY_PATH,
     target_path: Path = PROJECTS_DB_PATH,
@@ -93,11 +121,17 @@ def migrate_from_legacy(
     """
     Copy all projects and milestones from legacy `registry.db` into `projects.db`.
 
-    Uses `INSERT OR IGNORE` so running the migration more than once is completely
-    safe and never duplicates rows or overwrites newer edits in `projects.db`.
+    Uses `legacy_source_map` plus `(project_slug, title, due_date)` fallback so
+    same-title milestones on different dates are preserved cleanly and repeat
+    migrations remain idempotent without overwriting TMP edits.
     """
     if not legacy_path.exists():
         return {"projects_migrated": 0, "milestones_migrated": 0}
+
+    from datetime import datetime, timezone
+
+    migrated_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    source_store = "registry.db"
 
     with connect_projects_db(target_path) as dst, sqlite3.connect(legacy_path) as src:
         src.row_factory = sqlite3.Row
@@ -129,15 +163,43 @@ def migrate_from_legacy(
                 ),
             )
             project_count += cur.rowcount
+            _record_legacy_mapping(dst, source_store, "project", str(row["slug"]), str(row["slug"]), migrated_at)
 
         milestone_count = 0
         for row in milestones:
-            # Skip idempotently when the same project + title already exists in destination.
-            duplicate = dst.execute(
-                "SELECT 1 FROM project_milestones WHERE project_slug = ? AND title = ?",
-                (row["project_slug"], row["title"]),
+            source_key = f"{row['project_slug']}:{row['id']}"
+            mapped = dst.execute(
+                """
+                SELECT target_key FROM legacy_source_map
+                WHERE source_store = ? AND entity_type = 'milestone' AND source_key = ?
+                """,
+                (source_store, source_key),
             ).fetchone()
-            if duplicate:
+            if mapped:
+                still_exists = dst.execute(
+                    "SELECT 1 FROM project_milestones WHERE id = ?",
+                    (int(mapped["target_key"]),),
+                ).fetchone()
+                if still_exists:
+                    continue
+
+            # Pre-map fallback for DBs populated before legacy_source_map existed:
+            # match same project + title + due_date that is not already mapped elsewhere.
+            fallback_row = dst.execute(
+                """
+                SELECT m.id FROM project_milestones m
+                WHERE m.project_slug = ? AND m.title = ? AND m.due_date = ?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM legacy_source_map lm
+                      WHERE lm.source_store = ? AND lm.entity_type = 'milestone'
+                        AND lm.target_key = CAST(m.id AS TEXT)
+                  )
+                LIMIT 1
+                """,
+                (row["project_slug"], row["title"], row["due_date"], source_store),
+            ).fetchone()
+            if fallback_row:
+                _record_legacy_mapping(dst, source_store, "milestone", source_key, str(fallback_row["id"]), migrated_at)
                 continue
 
             # Preserve legacy numeric ID only when unoccupied; avoid silent drops on ID collision.
@@ -161,6 +223,7 @@ def migrate_from_legacy(
                         row["status"],
                     ),
                 )
+                target_id = cur.lastrowid
             else:
                 cur = dst.execute(
                     """
@@ -178,6 +241,8 @@ def migrate_from_legacy(
                         row["status"],
                     ),
                 )
+                target_id = row["id"]
+            _record_legacy_mapping(dst, source_store, "milestone", source_key, str(target_id), migrated_at)
             milestone_count += cur.rowcount
 
         dst.commit()

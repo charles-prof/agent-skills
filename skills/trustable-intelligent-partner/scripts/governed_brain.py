@@ -148,9 +148,26 @@ def _load_policy(conn, agent_id: str) -> dict | None:
     }
 
 
+def _matches_scope(allowed_patterns: list[str], requested_scope: str) -> bool:
+    """Return True only if an explicit grant, '*', or prefix 'ns:*' authorizes requested_scope."""
+    req = requested_scope.strip()
+    if not req:
+        return False
+    if "*" in allowed_patterns:
+        return True
+    if req == "*":
+        return False
+    for raw_pattern in allowed_patterns:
+        pattern = str(raw_pattern).strip()
+        if req == pattern:
+            return True
+        if pattern.endswith(":*") and req.startswith(pattern[:-1]):
+            return True
+    return False
+
+
 def _scope_allowed(policy: dict, scope: str) -> bool:
-    scopes = policy["allowed_scopes"]
-    return "*" in scopes or scope in scopes
+    return _matches_scope(policy["allowed_scopes"], scope)
 
 
 def _skill_allowed(policy: dict, skill: str) -> bool:
@@ -289,8 +306,12 @@ def cmd_query(args: argparse.Namespace) -> None:
         """
         params: list[object] = list(tiers)
         if args.scope != "*":
-            sql += " AND scope = ?"
-            params.append(args.scope)
+            if args.scope.endswith(":*"):
+                sql += " AND scope LIKE ?"
+                params.append(args.scope[:-1] + "%")
+            else:
+                sql += " AND scope = ?"
+                params.append(args.scope)
         if args.contains:
             sql += " AND (subject LIKE ? OR claim LIKE ?)"
             like = f"%{args.contains}%"
@@ -455,7 +476,7 @@ def cmd_check_delegation(args: argparse.Namespace) -> None:
             denied_reason = f"Agent '{args.target_agent}' has trust_level='{row['trust_level']}' (must be 'trusted')."
         else:
             allowed_scopes = json.loads(row["allowed_scopes"])
-            if "*" not in allowed_scopes and args.scope not in allowed_scopes:
+            if not _matches_scope(allowed_scopes, args.scope):
                 denied_reason = (
                     f"Agent '{args.target_agent}' is not approved for scope '{args.scope}' "
                     f"(allowed: {allowed_scopes})."

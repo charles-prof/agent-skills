@@ -65,7 +65,7 @@ When `/trustable-intelligent-partner` is invoked:
 2. **Hard Restraint & Trusted Delegation Gate:** Refuse non-scoped/delegatable code edits or deploys by default, check `governed_brain.py check-delegation --target-agent <agent> --scope <scope>` before delegating, and remind the user to watch `/agents` for any write/security task.
 3. Ensure its default fail-closed `agent_policies` allowlist exists in `~/.agents/partner/registry.db`:
    ```bash
-   python3 scripts/governed_brain.py policy-set --agent-id trustable-intelligent-partner --scopes "*" --share-tiers "private,mentor-safe" --skills "*"
+   python3 scripts/governed_brain.py policy-set --agent-id trustable-intelligent-partner --scopes "read:*,write:memory,delegate:docs" --share-tiers "private,mentor-safe" --skills "superpowers,agent-memory-systems,trustable-managing-partner"
    ```
 4. **Hybrid Temporal Context Graph & HITL Ontology (configurable per user/infra):**
    ```bash

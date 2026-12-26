@@ -124,3 +124,11 @@ Your brain doesn't want the same format for every moment. Ask your partner for w
 | **Quick Sensing** | *"Show this visually"* | ASCII dependency graph, Eisenhower matrix, or timeline | **Sensing the reality through facts** — spot bottlenecks, deadlines, and trade-offs at a glance. |
 
 Both modes read from the same verified facts—they just present them for the cognitive job you need right now.
+
+---
+
+## Acknowledgments & Inspirations
+
+The **v4 React vs. Respond Gate** (creating a pocket of time to think between stimulus and action) is inspired by **Shane Parrish** and his book ***Clear Thinking: Turning Ordinary Moments into Extraordinary Results***.
+
+His framework for recognizing the four defaults that quietly hijack judgment—**Emotion**, **Ego**, **Social**, and **Inertia**—directly shaped how this partner handles high-stakes decision moments, fatigue/rush signals, and reversible-vs-irreversible safeguards. Thank you, Shane, for writing a practical guide to thinking clearly when it matters most.
